@@ -8,6 +8,7 @@
   "clientlogs.details": "Archive: about {0} KiB, including mod versions and file timestamps. Logs may contain chat, server addresses and local paths. Confirm to send them to this server's administrators. You can decline and use /clientlogs later.",
   "clientlogs.upload": "Upload logs",
   "clientlogs.decline": "Not now",
+  "qp.copy-protected": "This chiseled block is protected against copying.",
   "qp.no-access": "You cannot modify this block because access is denied or it is reinforced.",
   "qp.disabled": "Civilization survival rules disable this item's function.",
   "qp.material-add": "Paint cannot add materials. Use a native chisel and actual materials.",

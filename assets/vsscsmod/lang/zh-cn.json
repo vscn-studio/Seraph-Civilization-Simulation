@@ -8,6 +8,7 @@
   "clientlogs.details": "日志包约 {0} KiB，包含模组版本及文件时间。日志可能含聊天内容、服务器地址和本机路径，确认后发送给当前服务器管理员。可拒绝，稍后输入 /clientlogs 补交。",
   "clientlogs.upload": "确认上传",
   "clientlogs.decline": "暂不上传",
+  "qp.copy-protected": "此雕刻方块已启用防复制锁。",
   "qp.no-access": "你没有修改此方块的权限，或此方块已加固。",
   "qp.disabled": "文明生存规则已禁用此物品的功能。",
   "qp.material-add": "不能使用颜料添加材料，请用原版凿子消耗实际材料。",

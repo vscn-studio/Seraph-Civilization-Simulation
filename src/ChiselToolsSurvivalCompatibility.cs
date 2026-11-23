@@ -18,6 +18,8 @@ internal sealed class ChiselToolsSurvivalCompatibility : IDisposable
     private const string PatchId = "vsscsmod.chiseltools";
     private static readonly object SyncRoot = new();
     private static PropertyInfo availableModes = null!;
+    private static MethodInfo makeCopy = null!;
+    private static MethodInfo copyAllowed = null!;
     private static int users;
     private bool disposed;
 
@@ -45,13 +47,17 @@ internal sealed class ChiselToolsSurvivalCompatibility : IDisposable
         {
             var pantograph = AccessTools.TypeByName("chisel.src.ItemPantograph") ?? throw new TypeLoadException("chisel.src.ItemPantograph");
             availableModes = AccessTools.Property(pantograph, "AvailableModes") ?? throw new MissingMemberException("AvailableModes");
+            makeCopy = AccessTools.Method(pantograph, "MakeCopy") ?? throw new MissingMethodException("MakeCopy");
+            copyAllowed = AccessTools.Method(pantograph, "ModifableBy") ?? throw new MissingMethodException("ModifableBy");
             Patch("chisel.src.ItemPantograph", "OnHeldInteractStart", nameof(BeforePantographInteract));
             Patch("chisel.src.ItemPantograph", "SetToolMode", nameof(BeforeSetPantographMode));
+            Patch("chisel.src.ItemPantograph", "ModifyChiseledBlock", nameof(BeforePlaneHit));
+            Patch("chisel.src.ItemHandPlaner", "ModifyChiseledBlock", nameof(BeforePlaneHit));
             var pantographInteract = AccessTools.DeclaredMethod(pantograph, "OnHeldInteractStart");
             harmony.Patch(pantographInteract, postfix: new HarmonyMethod(typeof(ChiselToolsSurvivalCompatibility), nameof(AfterPantographInteract)));
             var pantographAttack = AccessTools.DeclaredMethod(pantograph, "OnHeldAttackStart");
             harmony.Patch(pantographAttack,
-                prefix: new HarmonyMethod(typeof(ChiselToolsSurvivalCompatibility), nameof(BeforePantographInteract)),
+                prefix: new HarmonyMethod(typeof(ChiselToolsSurvivalCompatibility), nameof(BeforePantographAttack)),
                 postfix: new HarmonyMethod(typeof(ChiselToolsSurvivalCompatibility), nameof(AfterPantographInteract)));
             harmony.Patch(AccessTools.DeclaredMethod(pantograph, "MakeUndoCopy"),
                 postfix: new HarmonyMethod(typeof(ChiselToolsSurvivalCompatibility), nameof(AfterMakeUndoCopy)));
@@ -199,15 +205,73 @@ internal sealed class ChiselToolsSurvivalCompatibility : IDisposable
         && world.Claims.TryAccess(player, position, EnumBlockAccessFlags.BuildOrBreak)
         && world.Api.ModLoader.GetModSystem<ModSystemBlockReinforcement>()?.IsReinforced(position) != true;
 
+    private static bool BeforePlaneHit(ref BlockSelection __0, ref int __result)
+    {
+        if (__0?.HitPosition is not { } hit || __0.Face is not { } face) return true;
+        const double tolerance = 1e-6; // Block-local ray/float error, far below one 1/16 voxel.
+        if (new[] { hit.X, hit.Y, hit.Z }.Any(v => !double.IsFinite(v) || v < -tolerance || v > 1 + tolerance))
+        { __result = 0; return false; }
+        var normal = face.Normali;
+        double Coordinate(double value, int direction)
+        {
+            var scaled = Math.Clamp(value, 0, 1) * 16;
+            // QP truncates, then subtracts one on positive faces. A slightly-low
+            // positive face picks the next layer inward; a negative face picks air.
+            // Snap only the face-normal lattice boundary, not tangential pixel edges.
+            if (direction != 0 && Math.Abs(scaled - Math.Round(scaled)) <= tolerance * 16)
+                scaled = Math.Round(scaled);
+            if (direction == 0) scaled = Math.Min(scaled, Math.BitDecrement(16d));
+            return scaled / 16;
+        }
+        // Never mutate the shared player selection used by the next click/render frame.
+        var corrected = __0.Clone();
+        corrected.HitPosition = new Vec3d(Coordinate(hit.X, normal.X), Coordinate(hit.Y, normal.Y), Coordinate(hit.Z, normal.Z));
+        bool InBounds(double value, int direction) => (int)(value * 16) - (direction > 0 ? 1 : 0) is >= 0 and < 16;
+        if (!InBounds(corrected.HitPosition.X, normal.X) || !InBounds(corrected.HitPosition.Y, normal.Y)
+            || !InBounds(corrected.HitPosition.Z, normal.Z)) { __result = 0; return false; }
+        __0 = corrected;
+        return true;
+    }
+
     // Observe native operations only to refresh selection boxes and remove empty blocks.
     // QP owns all modes, material use and voxel changes; no volume budget or rollback is applied.
     private static bool BeforePantographInteract(ItemSlot __0, EntityAgent __1, BlockSelection __2,
+        ref EnumHandHandling __5, out OperationContext? __state)
+        => BeginModify(__0, __1, __2, ref __5, out __state);
+
+    private static bool BeforePantographAttack(object __instance, ItemSlot __0, EntityAgent __1,
+        BlockSelection __2, EntitySelection __3, ref EnumHandHandling __4, out OperationContext? __state)
+    {
+        __state = null;
+        // These native left-click modes only copy an existing microblock. Ordinary
+        // blocks still need conversion, while plane/wedge/door tools modify the world.
+        // Use an allowlist so future QP modes do not accidentally bypass permissions.
+        if (Mode(__instance, __0) is "SHAPEPASTE" or "PASTEALL" or "ADDPASTE" or "ADDPASTEALL"
+            or "MIRRORPASTE" or "CHANGEMAT" or "CLOSEDDOOR" or "OPENDOOR" or "LOCK" or "NAME" or "UNDO"
+            && __0?.Itemstack != null && __1 is EntityPlayer { Player: { } player }
+            && __2?.Position is { } pos && __1.World is { } world
+            && world.BlockAccessor.GetBlockEntity(pos) is BlockEntityMicroBlock { VoxelCuboids.Count: > 0, BlockIds.Length: > 0 }
+            && world.BlockAccessor.GetBlock(pos).Code?.ToString() != "game:mantle")
+        {
+            // Keep QP's explicit copy protection. Land/build permissions are unnecessary
+            // for reading a shape, and no cleanup/undo state may run after this read.
+            if (!(bool)copyAllowed.Invoke(__instance, [__2, player.PlayerUID])!) return Deny(__1, "copy-protected", ref __4);
+            object?[] args = [__0, __1, __2, __3, __4];
+            makeCopy.Invoke(__instance, args);
+            __4 = EnumHandHandling.PreventDefaultAction;
+            return false;
+        }
+        return BeginModify(__0, __1, __2, ref __4, out __state);
+    }
+
+    private static bool BeginModify(ItemSlot? slot, EntityAgent? entity, BlockSelection? selection, ref EnumHandHandling handling,
         out OperationContext? __state)
     {
-        __state = __1?.World is { } world && __2?.Position != null && CanModify(world, (__1 as EntityPlayer)?.Player, __2.Position)
-            ? new OperationContext(world, __2.Position.Copy(), __0) : null;
-        return __2?.Position == null || __1?.World == null
-            || VscnCivilizationModSystem.BuildingToolAllowed(__1.World, (__1 as EntityPlayer)?.Player, __2.Position);
+        __state = null;
+        if (selection?.Position == null || entity?.World is not { } world) return true;
+        if (!CanModify(world, (entity as EntityPlayer)?.Player, selection.Position)) return Deny(entity, "no-access", ref handling);
+        __state = new OperationContext(world, selection.Position.Copy(), slot);
+        return true;
     }
 
     private static void AfterPantographInteract(OperationContext? __state)

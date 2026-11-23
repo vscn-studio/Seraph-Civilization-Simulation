@@ -103,10 +103,12 @@ internal static class ChiselToolsSurvivalChecks
             return null;
         });
         var registry = new RecipeRegistrySystem();
+        var reinforcement = new ModSystemBlockReinforcement();
         bool qpEnabled = false;
         var loader = Proxy.Make<IModLoader>((m, a) => m.Name switch
         {
             "GetModSystem" when m.IsGenericMethod && m.GetGenericArguments()[0] == typeof(RecipeRegistrySystem) => registry,
+            "GetModSystem" when m.IsGenericMethod && m.GetGenericArguments()[0] == typeof(ModSystemBlockReinforcement) => TestReinforced ? reinforcement : null,
             "IsModEnabled" => qpEnabled && a?[0] as string == "chiseltools", _ => null
         });
         var grid = new List<GridRecipe>();
@@ -196,6 +198,81 @@ internal static class ChiselToolsSurvivalChecks
         check(ReferenceEquals(menu, AccessTools.Method(pantoType, "GetToolModes").Invoke(panto, [slot, player, selection])), "QP menu indices changed.");
         AccessTools.Method(pantoType, "Undo").Invoke(panto, [slot]);
         check(queries == 0 && menu.All(m => m.Enabled), "A QP mode was disabled or reached the world before use.");
+        var accessProbe = new Harmony("vsscsmod.tests.copy-access");
+        accessProbe.Patch(AccessTools.Method(typeof(VscnCivilizationModSystem), "BuildingToolAllowed"),
+            prefix: new HarmonyMethod(typeof(ChiselToolsSurvivalChecks), nameof(BuildingAccess)));
+        accessProbe.Patch(AccessTools.Method(typeof(ModSystemBlockReinforcement), "IsReinforced"),
+            prefix: new HarmonyMethod(typeof(ChiselToolsSurvivalChecks), nameof(Reinforced)));
+        try
+        {
+            foreach (var testSide in new[] { EnumAppSide.Client, EnumAppSide.Server })
+            foreach (var restriction in new[] { "claim", "territory", "reinforcement" })
+            {
+                side = testSide; access = restriction != "claim";
+                TestBuildingAllowed = restriction != "territory"; TestReinforced = restriction == "reinforcement";
+                AccessTools.Field(typeof(CollectibleObject), "api").SetValue(panto, side == EnumAppSide.Server ? serverApi : api);
+                foreach (int mode in Enumerable.Range(0, 7))
+                {
+                    slot.Itemstack!.Attributes.SetInt("toolMode", mode);
+                    slot.Itemstack.Attributes.RemoveAttribute("copiedblockvoxels");
+                    var beforeVoxels = target.VoxelCuboids.ToArray();
+                    int beforeDirty = target.Dirty, beforeSet = setBlockCalls;
+                    object?[] attack = [slot, entity, selection, null, EnumHandHandling.NotHandled];
+                    AccessTools.Method(pantoType, "OnHeldAttackStart").Invoke(panto, attack);
+                    check((EnumHandHandling)attack[4]! == EnumHandHandling.PreventDefaultAction
+                        && target.VoxelCuboids.SequenceEqual(beforeVoxels) && target.Dirty == beforeDirty && setBlockCalls == beforeSet,
+                        $"Read-only copy edited/cleaned the source under {restriction} on {side}.");
+                    if (side == EnumAppSide.Server)
+                        check(SerializerUtil.Deserialize<List<uint>>(slot.Itemstack.Attributes.GetBytes("copiedblockvoxels")).SequenceEqual(beforeVoxels),
+                            $"Native copy failed under {restriction} in {modes[mode]}.");
+                    Interact(panto, slot);
+                    check(target.VoxelCuboids.SequenceEqual(beforeVoxels) && setBlockCalls == beforeSet,
+                        $"Right-click modification bypassed {restriction}.");
+                }
+                foreach (int mode in new[] { 7, 8, 9, 10, 11 })
+                {
+                    slot.Itemstack!.Attributes.SetInt("toolMode", mode);
+                    var beforeVoxels = target.VoxelCuboids.ToArray();
+                    object?[] attack = [slot, entity, selection, null, EnumHandHandling.NotHandled];
+                    AccessTools.Method(pantoType, "OnHeldAttackStart").Invoke(panto, attack);
+                    check((EnumHandHandling)attack[4]! == EnumHandHandling.PreventDefaultAction && target.VoxelCuboids.SequenceEqual(beforeVoxels),
+                        $"Left-click {modes[mode]} bypassed {restriction}.");
+                }
+                currentTarget = null; slot.Itemstack!.Attributes.SetInt("toolMode", 0);
+                int beforeConversion = setBlockCalls;
+                object?[] convert = [slot, entity, selection, null, EnumHandHandling.NotHandled];
+                AccessTools.Method(pantoType, "OnHeldAttackStart").Invoke(panto, convert);
+                check(currentTarget == null && setBlockCalls == beforeConversion, "Copy exemption converted a protected ordinary block.");
+                currentTarget = target;
+                if (side == EnumAppSide.Server)
+                {
+                    slot.Itemstack.Attributes.SetBytes("undovoxels", SerializerUtil.Serialize(new List<uint> { Cuboid(8) }));
+                    slot.Itemstack.Attributes.SetBytes("undomats", SerializerUtil.Serialize(new List<int> { 1 }));
+                    TreeAttributeUtil.SetBlockPos(slot.Itemstack.Attributes, "undoposition", target.Pos);
+                    var beforeUndo = target.VoxelCuboids.ToArray();
+                    AccessTools.Method(pantoType, "SetToolMode").Invoke(panto, [slot, player, selection, 6]);
+                    check(target.VoxelCuboids.SequenceEqual(beforeUndo), $"Undo bypassed {restriction}.");
+                }
+            }
+            var lockedType = Qp("chisel.src.BELockedMicroblock");
+            var locked = (BlockEntityMicroBlock)Activator.CreateInstance(lockedType)!;
+            locked.Pos = target.Pos; locked.BlockIds = [1]; locked.VoxelCuboids = [Cuboid(8)];
+            AccessTools.Field(lockedType, "playerID").SetValue(locked, "another-player");
+            AccessTools.Field(lockedType, "locked").SetValue(locked, true);
+            currentTarget = locked; slot.Itemstack!.Attributes.SetInt("toolMode", 0);
+            slot.Itemstack.Attributes.RemoveAttribute("copiedblockvoxels");
+            object?[] lockedAttack = [slot, entity, selection, null, EnumHandHandling.NotHandled];
+            AccessTools.Method(pantoType, "OnHeldAttackStart").Invoke(panto, lockedAttack);
+            check(!slot.Itemstack.Attributes.HasAttribute("copiedblockvoxels"), "Read-only exemption bypassed QP's explicit copy lock.");
+            currentTarget = target;
+        }
+        finally
+        {
+            accessProbe.UnpatchAll(accessProbe.Id); TestBuildingAllowed = true; TestReinforced = false;
+            access = true; side = EnumAppSide.Client;
+            AccessTools.Field(typeof(CollectibleObject), "api").SetValue(panto, api);
+            slot.Itemstack!.Attributes.SetInt("toolMode", 0);
+        }
         // Palette checks only observe dispatch; voxel behavior is exercised below with the actual QP methods.
         var interactionProbe = new Harmony("vscncs.tests.qp-restored-interactions");
         var observeInteraction = new HarmonyMethod(typeof(ChiselToolsSurvivalChecks), nameof(PermittedInteraction)) { priority = Priority.Last };
@@ -227,6 +304,82 @@ internal static class ChiselToolsSurvivalChecks
             }
         }
         finally { entity.Controls.ShiftKey = false; side = EnumAppSide.Client; interactionProbe.UnpatchAll(interactionProbe.Id); }
+        // Exercise actual QP planing against the face under the crosshair, not just mode selection.
+        side = EnumAppSide.Server; gameMode = EnumGameMode.Creative;
+        target.Api = serverApi;
+        AccessTools.Field(typeof(CollectibleObject), "api").SetValue(panto, serverApi);
+        var handPlaner = Tool("chisel.src.ItemHandPlaner", "handplaner-steel");
+        AccessTools.Field(typeof(CollectibleObject), "api").SetValue(handPlaner, serverApi);
+        var handPlaneMethod = AccessTools.Method(handPlaner.GetType(), "ModifyChiseledBlock");
+        foreach (bool hand in new[] { false, true })
+        foreach (bool add in new[] { false, true })
+        foreach (int mode in new[] { 7, 9, 10 })
+        foreach (var face in BlockFacing.ALLFACES)
+        foreach (double error in new[] { 0d, -1e-9, 1e-9 })
+        {
+            currentBlockId = 1; currentTarget = target;
+            target.BlockIds = [1]; target.AvailMaterialQuantities = [4096];
+            target.VoxelCuboids = [BlockEntityMicroBlock.ToUint(5, 5, 5, 10, 10, 10, 0)];
+            target.RegenSelectionBoxes(world, null);
+            slot.Itemstack!.Attributes.SetInt("toolMode", mode);
+            selection.Face = face;
+            selection.HitPosition = new Vec3d(7.5 / 16, 7.5 / 16, 7.5 / 16);
+            var normal = face.Normali;
+            if (normal.X != 0) selection.HitPosition.X = (normal.X > 0 ? 10d : 5d) / 16 + error;
+            if (normal.Y != 0) selection.HitPosition.Y = (normal.Y > 0 ? 10d : 5d) / 16 + error;
+            if (normal.Z != 0) selection.HitPosition.Z = (normal.Z > 0 ? 10d : 5d) / 16 + error;
+            var originalHit = selection.HitPosition.Clone();
+            object?[] attack = [slot, entity, selection, null, EnumHandHandling.NotHandled];
+            if (hand)
+                handPlaneMethod.Invoke(handPlaner, [selection,
+                    Enum.ToObject(handPlaneMethod.GetParameters()[1].ParameterType, mode == 7 ? 0 : mode == 9 ? 1 : 2), add, player]);
+            else if (add) Interact(panto, slot);
+            else AccessTools.Method(pantoType, "OnHeldAttackStart").Invoke(panto, attack);
+            check(selection.HitPosition.Equals(originalHit), "Planing changed the player's shared crosshair selection.");
+            target.ConvertToVoxels(out var remaining, out _);
+            bool matches = true;
+            for (int x = 0; x < 16; x++) for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++)
+            {
+                bool inside = x is >= 5 and < 10 && y is >= 5 and < 10 && z is >= 5 and < 10;
+                bool removed = normal.X != 0 ? x == (normal.X > 0 ? 9 : 5)
+                    : normal.Y != 0 ? y == (normal.Y > 0 ? 9 : 5) : z == (normal.Z > 0 ? 9 : 5);
+                bool added = normal.X != 0 ? x == (normal.X > 0 ? 10 : 4) && (mode == 7 || y is >= 5 and < 10 && z is >= 5 and < 10)
+                    : normal.Y != 0 ? y == (normal.Y > 0 ? 10 : 4) && (mode == 7 || x is >= 5 and < 10 && z is >= 5 and < 10)
+                    : z == (normal.Z > 0 ? 10 : 4) && (mode == 7 || x is >= 5 and < 10 && y is >= 5 and < 10);
+                matches &= remaining[x, y, z] == (add ? inside || added : inside && !removed);
+            }
+            check(matches, $"{(hand ? "Hand planer" : "Pantograph")} {modes[mode]} {face.Code}, add={add}, hit error {error:R}: edited the wrong plane.");
+        }
+        foreach (int mode in new[] { 7, 9, 10 })
+        {
+            target.BlockIds = [1, 2]; target.AvailMaterialQuantities = [4096, 4096];
+            target.VoxelCuboids = [BlockEntityMicroBlock.ToUint(1, 5, 5, 3, 8, 8, 1),
+                BlockEntityMicroBlock.ToUint(6, 5, 5, 8, 8, 8, 1), BlockEntityMicroBlock.ToUint(12, 5, 5, 14, 8, 8, 0)];
+            selection.Face = BlockFacing.NORTH; selection.HitPosition = new(6.5 / 16, 6.5 / 16, 5d / 16 - 1e-9);
+            slot.Itemstack!.Attributes.SetInt("toolMode", mode);
+            object?[] attack = [slot, entity, selection, null, EnumHandHandling.NotHandled];
+            AccessTools.Method(pantoType, "OnHeldAttackStart").Invoke(panto, attack);
+            target.ConvertToVoxels(out var remaining, out var materials);
+            check(!remaining[6, 6, 5] && remaining[6, 6, 6] && materials[6, 6, 6] == 1
+                && remaining[1, 6, 5] == (mode == 10) && remaining[12, 6, 5] == (mode != 7),
+                $"{modes[mode]} lost the crosshair's material/island or modified the layer behind it.");
+        }
+        target.BlockIds = [1]; target.AvailMaterialQuantities = [4096]; target.VoxelCuboids = [Cuboid(16)];
+        selection.Face = BlockFacing.SOUTH; selection.HitPosition = new(1, 1, 1);
+        var planeMethod = AccessTools.Method(pantoType, "ModifyChiseledBlock");
+        planeMethod.Invoke(panto, [selection, "PLANEISLAND", false, player]);
+        target.ConvertToVoxels(out var edgeRemaining, out _);
+        check(!edgeRemaining[15, 15, 15] && edgeRemaining[15, 15, 14], "Block-corner hit did not select the final in-bounds voxel.");
+        foreach (var invalid in new[] { new Vec3d(double.NaN, .5, 1), new Vec3d(.5, .5, 0), new Vec3d(2, .5, 1) })
+        {
+            selection.HitPosition = invalid;
+            var beforeInvalid = target.VoxelCuboids.ToArray();
+            check((int)planeMethod.Invoke(panto, [selection, "PLANEISLAND", false, player])! == 0
+                && target.VoxelCuboids.SequenceEqual(beforeInvalid), "Invalid planing hit edited voxels or reached an out-of-range index.");
+        }
+        target.Api = api; side = EnumAppSide.Client; gameMode = EnumGameMode.Survival;
+        AccessTools.Field(typeof(CollectibleObject), "api").SetValue(panto, api);
+        selection.Face = BlockFacing.UP; selection.HitPosition = new Vec3d(.5, .5, .5);
         slot.Itemstack!.Attributes.SetBytes("copiedmateriallist", SerializerUtil.Serialize(new List<int> { 1 }));
         foreach (var testSide in new[] { EnumAppSide.Client, EnumAppSide.Server })
         {
@@ -399,6 +552,9 @@ internal static class ChiselToolsSurvivalChecks
 
     private static uint Cuboid(int size, byte material = 0) => BlockEntityMicroBlock.ToUint(0, 0, 0, size, size, size, material);
     private static int PermittedPackets;
+    private static bool TestBuildingAllowed = true, TestReinforced;
+    private static bool BuildingAccess(ref bool __result) { __result = TestBuildingAllowed; return false; }
+    private static bool Reinforced(ref bool __result) { __result = TestReinforced; return false; }
     private static bool PermittedInteraction(ref EnumHandHandling __5)
     {
         PermittedPackets++; __5 = EnumHandHandling.PreventDefaultAction; return false;
