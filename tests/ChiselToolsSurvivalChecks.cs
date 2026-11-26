@@ -69,6 +69,8 @@ internal static class ChiselToolsSurvivalChecks
         var pantoType = Qp("chisel.src.ItemPantograph");
         var interaction = AccessTools.Method(pantoType, "OnHeldInteractStart");
         check(Harmony.GetPatchInfo(interaction)?.Prefixes.Count(p => p.owner == patchId) == 1, "Duplicate/missing QP patch with integrated server/client.");
+        var handPlaneMethod = AccessTools.DeclaredMethod(Qp("chisel.src.ItemHandPlaner"), "ModifyChiseledBlock");
+        check(Harmony.GetPatchInfo(handPlaneMethod)?.Owners.Contains(patchId) != true, "QP hand planer has a survival compatibility patch.");
         bool access = true;
         EnumAppSide side = EnumAppSide.Client;
         int queries = 0, errors = 0;
@@ -308,10 +310,6 @@ internal static class ChiselToolsSurvivalChecks
         side = EnumAppSide.Server; gameMode = EnumGameMode.Creative;
         target.Api = serverApi;
         AccessTools.Field(typeof(CollectibleObject), "api").SetValue(panto, serverApi);
-        var handPlaner = Tool("chisel.src.ItemHandPlaner", "handplaner-steel");
-        AccessTools.Field(typeof(CollectibleObject), "api").SetValue(handPlaner, serverApi);
-        var handPlaneMethod = AccessTools.Method(handPlaner.GetType(), "ModifyChiseledBlock");
-        foreach (bool hand in new[] { false, true })
         foreach (bool add in new[] { false, true })
         foreach (int mode in new[] { 7, 9, 10 })
         foreach (var face in BlockFacing.ALLFACES)
@@ -330,10 +328,7 @@ internal static class ChiselToolsSurvivalChecks
             if (normal.Z != 0) selection.HitPosition.Z = (normal.Z > 0 ? 10d : 5d) / 16 + error;
             var originalHit = selection.HitPosition.Clone();
             object?[] attack = [slot, entity, selection, null, EnumHandHandling.NotHandled];
-            if (hand)
-                handPlaneMethod.Invoke(handPlaner, [selection,
-                    Enum.ToObject(handPlaneMethod.GetParameters()[1].ParameterType, mode == 7 ? 0 : mode == 9 ? 1 : 2), add, player]);
-            else if (add) Interact(panto, slot);
+            if (add) Interact(panto, slot);
             else AccessTools.Method(pantoType, "OnHeldAttackStart").Invoke(panto, attack);
             check(selection.HitPosition.Equals(originalHit), "Planing changed the player's shared crosshair selection.");
             target.ConvertToVoxels(out var remaining, out _);
@@ -348,7 +343,7 @@ internal static class ChiselToolsSurvivalChecks
                     : z == (normal.Z > 0 ? 10 : 4) && (mode == 7 || x is >= 5 and < 10 && y is >= 5 and < 10);
                 matches &= remaining[x, y, z] == (add ? inside || added : inside && !removed);
             }
-            check(matches, $"{(hand ? "Hand planer" : "Pantograph")} {modes[mode]} {face.Code}, add={add}, hit error {error:R}: edited the wrong plane.");
+            check(matches, $"Pantograph {modes[mode]} {face.Code}, add={add}, hit error {error:R}: edited the wrong plane.");
         }
         foreach (int mode in new[] { 7, 9, 10 })
         {

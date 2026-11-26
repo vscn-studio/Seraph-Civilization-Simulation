@@ -52,7 +52,6 @@ internal sealed class ChiselToolsSurvivalCompatibility : IDisposable
             Patch("chisel.src.ItemPantograph", "OnHeldInteractStart", nameof(BeforePantographInteract));
             Patch("chisel.src.ItemPantograph", "SetToolMode", nameof(BeforeSetPantographMode));
             Patch("chisel.src.ItemPantograph", "ModifyChiseledBlock", nameof(BeforePlaneHit));
-            Patch("chisel.src.ItemHandPlaner", "ModifyChiseledBlock", nameof(BeforePlaneHit));
             var pantographInteract = AccessTools.DeclaredMethod(pantograph, "OnHeldInteractStart");
             harmony.Patch(pantographInteract, postfix: new HarmonyMethod(typeof(ChiselToolsSurvivalCompatibility), nameof(AfterPantographInteract)));
             var pantographAttack = AccessTools.DeclaredMethod(pantograph, "OnHeldAttackStart");

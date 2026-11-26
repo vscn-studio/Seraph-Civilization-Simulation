@@ -775,7 +775,7 @@ foreach (string file in new[] { "en.json", "zh-cn.json" })
 }
 StatusCopyChecks.Run(Check);
 var modInfo = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText("modinfo.json"));
-Check((string?)modInfo["modid"] == "vsscsmod" && (string?)modInfo["version"] == "1.0.0", "Package identity must match the standalone mod.");
+Check((string?)modInfo["modid"] == "vsscsmod" && (string?)modInfo["version"] == "1.0.2", "Package identity must match the standalone mod.");
 foreach (string domain in new[] { "vsscsmod", "vscncivilizationsimulation" })
     foreach (string file in new[] { "blocktypes/groundmaps.json", "shapes/block/groundmaps.json" })
         Check(File.Exists(Path.Combine("assets", domain, file)), $"Missing ground map compatibility resource: {domain}/{file}");

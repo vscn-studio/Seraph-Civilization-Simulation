@@ -7,7 +7,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <DefaultItemExcludes>$(DefaultItemExcludes);tests\bin\**;tests\obj\**</DefaultItemExcludes>
     <AssemblyName>vsscsmod</AssemblyName>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Authors>HansJack</Authors>
     <Copyright>Copyright (c) 2026 HansJack</Copyright>
     <OutputPath>bin\$(Configuration)\Mods\vsscsmod</OutputPath>
