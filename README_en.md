@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Seraph Civilization Simulation (`vsscsmod`), version **1.0.2**.
+Seraph Civilization Simulation (`vsscsmod`), version **1.0.3**.
 
 Supports Vintage Story 1.22.3–1.22.7. Install on both the client and server.
 
@@ -19,6 +19,12 @@ Supports Vintage Story 1.22.3–1.22.7. Install on both the client and server.
 - Player trading: offers, barter, and mixed payments. Trade history is stored only on the server.
 - Administration and compatibility: mod allowlists/blocklists, lore restrictions, interaction restrictions during sleep, third-party mod compatibility, and diagnostic logs.
 - QP pantographs: mode viewing and left-click shape copying from existing chiseled blocks are allowed regardless of claims or reinforcement; explicit QP copy locks still apply. Pasting, planing, rotation, conversion of ordinary blocks and undo still require build/reinforcement permission. Empty-block cleanup and selection-box refresh remain enabled. Pantographs resolve the voxel layer from the crosshair face with boundary-rounding correction. Plane mode affects the entire layer, material mode affects matching material in that layer, and island mode affects the connected matching-material region under the crosshair. Left-click removes; right-click adds outward from the hit face.
+
+## Fuel and lighting
+
+Bamboo and thatch recycling recipes account for the number of blocks returned. Existing Bricklayers luminous glass keeps its block IDs and appearance. The mod removes its light emission, crafting recipes and trader restocks.
+
+With Candela installed, wooden lanterns, porcelain oil lamps, ship lanterns, illuminated boat decorations and cart lanterns require fuel. Hold one empty lamp and sneak-right-click the air with a beeswax candle, tallow candle or rendered fat in the hotbar. Each charge consumes one item and uses Candela’s beeswax or tallow duration. Time passes on the world calendar while a lamp is stored or its chunk is unloaded. Fireflies, glowing mineral powders and relics emit at most light level 3.
 
 ## Controls
 

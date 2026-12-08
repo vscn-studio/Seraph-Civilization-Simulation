@@ -1,4 +1,6 @@
 {
+  "lamp-fuel": "剩余照明时间约 {0} 游戏小时。单独手持一盏灯，快捷栏放蜂蜡蜡烛、油脂蜡烛或炼制动物脂肪，对准空处潜行右键补充燃料。",
+  "lamp-one-empty": "请单独手持一盏燃料耗尽的灯。",
   "item-civilizationcore": "文明核心",
   "roofing.face-away": "背对玩家方向",
   "clientlogs.title": "上传客户端日志",

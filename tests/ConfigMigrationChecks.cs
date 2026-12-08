@@ -30,7 +30,7 @@ internal static class ConfigMigrationChecks
             File.WriteAllText(old, legacy);
             var migrated = ConfigMigration.LoadMain(api)!;
             check(!migrated.DisableVintageCanvasArtistClass && migrated.ModPolicy.Mods[0].ModId == "vsscsmod"
-                && migrated.ModPolicy.Mods[0].Version == "1.0.2" && migrated.ModPolicy.Mods[1].Version == "*", "Legacy configuration migration failed.");
+                && migrated.ModPolicy.Mods[0].Version == "1.0.3" && migrated.ModPolicy.Mods[1].Version == "*", "Legacy configuration migration failed.");
             check(File.ReadAllText(old) == legacy && File.Exists(main) && writes == 1, "Migration changed the source or missed the new file.");
             check(!ConfigMigration.LoadMain(api)!.DisableVintageCanvasArtistClass && writes == 1, "Repeated startup imported twice.");
             File.WriteAllText(main, "{\"DisableVintageCanvasArtistClass\":true}");

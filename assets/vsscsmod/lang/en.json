@@ -1,4 +1,6 @@
 {
+  "lamp-fuel": "About {0} game hours of light left. Hold one empty lamp and sneak-right-click the air with a beeswax candle, tallow candle or rendered fat in the hotbar to refuel.",
+  "lamp-one-empty": "Hold one lamp with depleted fuel to refuel it.",
   "item-civilizationcore": "Civilization Core",
   "roofing.face-away": "Face away from player",
   "clientlogs.title": "Upload client logs",

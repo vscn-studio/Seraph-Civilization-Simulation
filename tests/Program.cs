@@ -13,6 +13,8 @@ int checks = 0;
 void Check(bool pass, string message) { if (!pass) throw new Exception(message); checks++; }
 object? Invoke(object target, string method, params object?[] args) => target.GetType().GetMethod(method, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance)!.Invoke(target, args);
 void Set(object target, string field, object value) => target.GetType().GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(target, value);
+LampFuelChecks.Run();
+if (args.Contains("--lampfuel-only")) return;
 ConfigMigrationChecks.Run(Check);
 MapDrawingFacesChecks.Run(Check);
 if (args.Contains("--management-only"))
@@ -775,7 +777,7 @@ foreach (string file in new[] { "en.json", "zh-cn.json" })
 }
 StatusCopyChecks.Run(Check);
 var modInfo = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText("modinfo.json"));
-Check((string?)modInfo["modid"] == "vsscsmod" && (string?)modInfo["version"] == "1.0.2", "Package identity must match the standalone mod.");
+Check((string?)modInfo["modid"] == "vsscsmod" && (string?)modInfo["version"] == "1.0.3", "Package identity must match the standalone mod.");
 foreach (string domain in new[] { "vsscsmod", "vscncivilizationsimulation" })
     foreach (string file in new[] { "blocktypes/groundmaps.json", "shapes/block/groundmaps.json" })
         Check(File.Exists(Path.Combine("assets", domain, file)), $"Missing ground map compatibility resource: {domain}/{file}");
