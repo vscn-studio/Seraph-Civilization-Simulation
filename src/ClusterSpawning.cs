@@ -39,17 +39,26 @@ public sealed partial class VscnCivilizationModSystem
         foreach (var p in sapi!.World.AllOnlinePlayers.OfType<IServerPlayer>()) HandleVerifiedPlayer(p);
     }
 
-    private void GenerateClusters(bool replace)
+    private bool GenerateClusters(bool replace)
     {
-        if (generating) return;
-        generating = true;
+        if (generating) return false;
         var settings = config.Clusters;
+        // GenBlockLayersFlat sets SeaLevel to the layer count and every terrain
+        // height to count - 1. Neither the center nor any land sample can pass
+        // a strict above-sea-level test, even after loading 20,000 distant columns.
+        if (sapi!.WorldManager.SaveGame.WorldType == "superflat" &&
+            (settings.AvoidOceans || settings.MinLandRatio > 0))
+        {
+            sapi.Logger.Notification("Seraph Civilization Simulation: skipped automatic cluster generation on superflat. Terrain is below sea level everywhere. Existing assignments are unchanged. Use Clusters.ManualClusters to specify spawn locations.");
+            return false;
+        }
+        generating = true;
         var found = replace ? new List<ClusterPoint>() : new List<ClusterPoint>(state.Clusters);
         int target = !replace && state.PendingClusterTarget > 0 ? state.PendingClusterTarget : settings.TotalClusters;
         if (!replace) state.PendingClusterTarget = target;
         long generationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         int attempts = 0;
-        int originX = sapi!.WorldManager.MapSizeX / 2, originZ = sapi.WorldManager.MapSizeZ / 2;
+        int originX = sapi.WorldManager.MapSizeX / 2, originZ = sapi.WorldManager.MapSizeZ / 2;
         void Finish(bool success)
         {
             generating = false;
@@ -119,6 +128,7 @@ public sealed partial class VscnCivilizationModSystem
             catch (Exception ex) { sapi!.Logger.Error("Seraph Civilization Simulation could not load cluster candidate: {0}", ex); Finish(false); }
         }
         Next();
+        return true;
     }
 
     private void ValidateLand(int x, int z, ClusterConfig settings, Action<bool> done, Action failed)
@@ -509,7 +519,8 @@ public sealed partial class VscnCivilizationModSystem
         {
             if (generating) return TextCommandResult.Error(L("err-generating"));
             if (config.Clusters.ManualClusters.Count > 0) return TextCommandResult.Error(L("err-manual"));
-            GenerateClusters(true); return TextCommandResult.Success(L("reroll-started"));
+            if (!GenerateClusters(true)) return TextCommandResult.Error(L("err-superflat"));
+            return TextCommandResult.Success(L("reroll-started"));
         }
         return TextCommandResult.Error("未知出生聚落命令。");
     }

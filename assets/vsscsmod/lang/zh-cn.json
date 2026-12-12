@@ -53,6 +53,7 @@
   "cluster.err-not-found": "找不到玩家 {0}。",
   "cluster.err-player-offline": "玩家不在线！",
   "cluster.err-manual": "当前处于手动坐标模式，无法随机选址。",
+  "cluster.err-superflat": "超平坦世界的地表均低于海平面，当前避海或陆地比例条件会排除所有位置。已保留原聚落布局。",
   "cluster.err-friend": "需要两名不同的在线玩家，好友必须已有出生聚落。",
   "cluster.err-friend-spawn": "好友没有有效的复活点数据。",
   "cluster.err-range": "出生聚落编号超出范围（0-{0}）。",

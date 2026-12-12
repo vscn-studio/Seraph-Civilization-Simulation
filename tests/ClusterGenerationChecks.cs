@@ -25,11 +25,11 @@ internal static class ClusterGenerationChecks
         public bool FailLoad, MapsAvailable = true;
         public int Peeks;
         public readonly Queue<ChunkPeekOptions> PeekRequests = new();
-        public Fixture(bool online = false)
+        public Fixture(bool online = false, bool superflat = false)
         {
             var air = new Block { Replaceable = 10000 };
             var blocks = Proxy.Make<IBlockAccessor>((m,a) => m.Name switch
-            { "GetTerrainMapheightAt" => 120, "GetClimateAt" => new ClimateCondition { Temperature = 20 },
+            { "GetTerrainMapheightAt" => superflat ? 2 : 120, "GetClimateAt" => new ClimateCondition { Temperature = 20 },
                 "IsSideSolid" => true, "GetBlock" => air, _ => null });
             var player = Player = Proxy.Make<IServerPlayer>((m,a) =>
             {
@@ -39,10 +39,14 @@ internal static class ClusterGenerationChecks
             });
             var world = Proxy.Make<IServerWorldAccessor>((m,a) => m.Name switch
             { "get_AllOnlinePlayers" => online ? new IPlayer[] { player } : Array.Empty<IPlayer>(),
-                "get_BlockAccessor" => blocks, "get_SeaLevel" => 100, _ => null });
+                "get_BlockAccessor" => blocks, "get_SeaLevel" => superflat ? 3 : 100, _ => null });
             Entity.World = world;
             var save = Proxy.Make<ISaveGame>((m,a) =>
-            { if (m.Name == "StoreData") Saved[(string)a![0]!] = (byte[])a[1]!; return null; });
+            {
+                if (m.Name == "get_WorldType") return superflat ? "superflat" : "standard";
+                if (m.Name == "StoreData") Saved[(string)a![0]!] = (byte[])a[1]!;
+                return null;
+            });
             var map = Proxy.Make<IServerMapChunk>((m,a) => m.Name == "get_WorldGenTerrainHeightMap" ? Enumerable.Repeat((ushort)120, 1024).ToArray() : null);
             var manager = Proxy.Make<IWorldManagerAPI>((m,a) =>
             {
@@ -78,6 +82,37 @@ internal static class ClusterGenerationChecks
     public static void Run(Action<bool, string> check)
     {
         Vintagestory.API.Config.Lang.AvailableLanguages["en"] = Proxy.Make<Vintagestory.API.Config.ITranslationService>((m,a) => m.Name.StartsWith("Get") ? a?[0] : null);
+        foreach (var (avoidOceans, ratio) in new[] { (true, .6f), (false, .6f), (true, 0f) })
+        {
+            var flat = new Fixture(online: true, superflat: true);
+            flat.System.Config.Clusters.AvoidOceans = avoidOceans;
+            flat.System.Config.Clusters.MinLandRatio = ratio;
+            flat.Call("InitializeClusters");
+            check(!flat.Ready && !flat.Generating && flat.Loads.Count == 0 && flat.Peeks == 0 &&
+                flat.System.State.PendingClusterTarget == 0 && flat.Entity.Teleports == 0,
+                "Impossible superflat filters must leave native spawn intact without requesting any columns.");
+        }
+        var manual = new Fixture(superflat: true);
+        manual.System.Config.Clusters.ManualClusters.Add(new() { X = 50000, Y = 2, Z = 50000 });
+        manual.Call("InitializeClusters");
+        check(manual.Ready && manual.Snapshot().Clusters.Single().Y == 2 && manual.Loads.Count == 0,
+            "Manual coordinates must remain available on superflat.");
+        var savedFlat = new Fixture(superflat: true);
+        savedFlat.System.State.Clusters.Add(new() { X = 50000, Y = 2, Z = 50000 });
+        savedFlat.System.State.PendingClusterTarget = 3;
+        savedFlat.System.State.PlayerAssignments["existing"] = 0;
+        savedFlat.Call("InitializeClusters");
+        var reroll = (TextCommandResult)savedFlat.Call("HandleClusterCommand", "reroll", new CmdArgs(), savedFlat.Player, "en")!;
+        check(savedFlat.Ready && !savedFlat.Generating && savedFlat.Loads.Count == 0 && reroll.Status == EnumCommandStatus.Error &&
+            savedFlat.System.State.PendingClusterTarget == 3 && savedFlat.System.State.PlayerAssignments["existing"] == 0,
+            "Resuming or rerolling an impossible superflat layout must preserve the published assignments.");
+        var allowed = new Fixture(superflat: true);
+        allowed.System.Config.Clusters.AvoidOceans = false;
+        allowed.System.Config.Clusters.MinLandRatio = 0;
+        allowed.Call("InitializeClusters");
+        allowed.LoadOne();
+        check(allowed.Ready && allowed.Snapshot().Clusters.Single().Y == 2, "Superflat generation must work when both sea-level filters are off.");
+
         var first = new Fixture(online: true); first.Call("InitializeClusters");
         check(!first.Ready && first.Loads.Count == 1, "No unvalidated cluster may become available.");
         first.LoadOne();

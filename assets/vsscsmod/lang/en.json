@@ -53,6 +53,7 @@
   "cluster.err-not-found": "Player {0} not found.",
   "cluster.err-player-offline": "Player is not online!",
   "cluster.err-manual": "Manual coordinates are active; cannot reroll.",
+  "cluster.err-superflat": "Superflat terrain is below sea level everywhere. The current ocean or land ratio filter excludes all locations. The existing layout is unchanged.",
   "cluster.err-friend": "Two different online players are required; the friend must already have a spawn settlement.",
   "cluster.err-friend-spawn": "The friend has no valid respawn position.",
   "cluster.err-range": "Spawn settlement ID out of range (0-{0}).",

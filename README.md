@@ -2,7 +2,7 @@
 
 [English](README_en.md)
 
-Seraph Civilization Simulation（`vsscsmod`），版本 **1.0.3**。
+Seraph Civilization Simulation（`vsscsmod`），版本 **1.0.4**。
 
 适用于 Vintage Story 1.22.3–1.22.7。客户端和服务端均需安装。
 
@@ -115,6 +115,8 @@ Easy Building 的竹块、草捆屋顶和茅草回收按拆解后的数量结算
 | `DisableVintageCanvasArtistClass` | `true` | 禁用 Vintage Canvas 画家职业，修改后需重启 |
 
 默认领地核心大小和高度固定，不通过旧主厅、人数扩张或哨站参数调整。热重载保留已有出生聚落坐标及分配；改变布局后需按需执行聚落管理指令。
+
+超平坦世界（`superflat`）的地表始终比海平面低一格。启用 `Clusters.AvoidOceans` 或将 `Clusters.MinLandRatio` 设为正数时，所有候选点都会被排除，模组会直接跳过随机选址。没有聚落时沿用游戏出生点，已有聚落和玩家分配保留。可在新世界用 `Clusters.ManualClusters` 指定坐标，或关闭避海并将最低陆地比例设为 `0` 以启用随机选址。普通世界中的平原不受影响。
 
 ### 传说限制配置
 
