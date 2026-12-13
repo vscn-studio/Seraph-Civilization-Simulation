@@ -35,6 +35,8 @@ public sealed partial class VscnClientModSystem
             { TryShowGuidance(); RequestTribeReinforcement(); }, 250);
         }
         guidanceHarmony = new Harmony("vsscsmod.guidance.client");
+        guidanceHarmony.Patch(AccessTools.Method(typeof(EntityBehaviorPlayerPhysics), nameof(EntityBehaviorPlayerPhysics.SimPhysics)),
+            prefix: new HarmonyMethod(typeof(VscnClientModSystem), nameof(BeforeClusterPhysics)));
         guidanceHarmony.Patch(AccessTools.Method(typeof(CharacterSystem), "Event_PlayerJoin"),
             prefix: new HarmonyMethod(typeof(VscnClientModSystem), nameof(BeforeCharacterJoin)));
         var dead = AccessTools.TypeByName("Vintagestory.Client.NoObf.GuiDialogDead");

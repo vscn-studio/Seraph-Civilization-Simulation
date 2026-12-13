@@ -29,6 +29,7 @@ public sealed class VscnRespawnBehavior : EntityBehavior
 
     public override void OnGameTick(float deltaTime)
     {
+        if (entity is EntityPlayer player) system?.HoldClusterArrival(player);
         if (!wasAlive && entity.Alive)
         {
             ProtectAfterRevive();
@@ -49,6 +50,7 @@ public sealed class VscnRespawnBehavior : EntityBehavior
 
     public override void OnEntityReceiveDamage(DamageSource source, ref float damage)
     {
-        if (source.Type != EnumDamageType.Heal && system?.Config.Respawn.Enabled == true && protectedUntil > entity.World.ElapsedMilliseconds) damage = 0;
+        if (source.Type != EnumDamageType.Heal && (entity.WatchedAttributes.GetBool(VscnCivilizationModSystem.ClusterWaiting)
+            || (system?.Config.Respawn.Enabled == true && protectedUntil > entity.World.ElapsedMilliseconds))) damage = 0;
     }
 }

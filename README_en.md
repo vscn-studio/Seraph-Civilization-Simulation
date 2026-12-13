@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Seraph Civilization Simulation (`vsscsmod`), version **1.0.4**.
+Seraph Civilization Simulation (`vsscsmod`), version **1.0.5**.
 
 Supports Vintage Story 1.22.3–1.22.7. Install on both the client and server.
 
@@ -115,6 +115,10 @@ Legacy `VscnCivilizationSimulation.json` and `VscnCivilizationLoreRestrictions.j
 | `DisableVintageCanvasArtistClass` | `true` | Disable the Vintage Canvas artist class; requires a restart after changes |
 
 The default territory core size and height limits are fixed. Legacy main hall, population expansion, and outpost settings do not control them. Reloading configuration preserves existing spawn settlement coordinates and assignments; use settlement management commands when layout changes are needed.
+
+Players awaiting assignment stay in place and take no damage while the first settlement generates, the server checks landing spots, and the teleport completes. Healing still works. The server saves the assignment and releases protection on arrival. If generation fails, no safe spot is found, or the teleport times out, protection ends and the previous spawn point remains. Each column request and teleport callback has a 60-second timeout. Searches across several columns can take longer.
+
+Settlement selection reuses loaded terrain height maps. Landing searches share requests for the same chunk column and load at most two columns at a time. Players can arrive at the first validated settlement while the others generate in the background.
 
 In `superflat` worlds the surface is one block below sea level. If `Clusters.AvoidOceans` is enabled or `Clusters.MinLandRatio` is positive, every candidate would fail, so the mod skips the search. Existing settlements and player assignments remain available. Worlds without settlements use the game's spawn point. For a new world, set `Clusters.ManualClusters` to specify coordinates or disable ocean avoidance and set the minimum land ratio to `0` for random placement. Plains in standard worlds are unaffected.
 

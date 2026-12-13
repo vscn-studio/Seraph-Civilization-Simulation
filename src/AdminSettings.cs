@@ -101,6 +101,7 @@ public sealed partial class VscnCivilizationModSystem
         var previous=config;
         config=next;
         try { RefreshServerRules(); } catch { config=previous; throw; }
+        if (!config.Clusters.Enabled) CancelClusterArrivals();
         // Configuration and rules are committed. A failed client refresh must not undo files
         // while leaving the server running the new configuration.
         try { RefreshConfigurationClients(); }

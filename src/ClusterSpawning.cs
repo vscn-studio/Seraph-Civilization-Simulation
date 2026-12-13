@@ -35,7 +35,7 @@ public sealed partial class VscnCivilizationModSystem
     private void CompleteInitialization()
     {
         clustersReady = state.Clusters.Count > 0;
-        RebuildClusterCounts(); SaveState();
+        RebuildClusterCounts(); SaveClusterState();
         foreach (var p in sapi!.World.AllOnlinePlayers.OfType<IServerPlayer>()) HandleVerifiedPlayer(p);
     }
 
@@ -53,18 +53,38 @@ public sealed partial class VscnCivilizationModSystem
             return false;
         }
         generating = true;
-        var found = replace ? new List<ClusterPoint>() : new List<ClusterPoint>(state.Clusters);
+        var found = replace ? new List<ClusterPoint>() : state.Clusters;
         int target = !replace && state.PendingClusterTarget > 0 ? state.PendingClusterTarget : settings.TotalClusters;
         if (!replace) state.PendingClusterTarget = target;
         long generationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         int attempts = 0;
+        long minimumSquared = (long)settings.MinDistanceBetween * settings.MinDistanceBetween;
+        bool TooClose(int x, int z)
+        {
+            foreach (var point in found)
+            {
+                long dx = (long)x - point.X, dz = (long)z - point.Z;
+                if (dx * dx + dz * dz < minimumSquared) return true;
+            }
+            return false;
+        }
         int originX = sapi.WorldManager.MapSizeX / 2, originZ = sapi.WorldManager.MapSizeZ / 2;
+        bool finished = false;
         void Finish(bool success)
         {
+            if (finished) return;
+            finished = true;
             generating = false;
             if (disposed) return;
             if (!success)
             {
+                if (!clustersReady)
+                {
+                    var waiting = clusterWaits.Keys.ToHashSet();
+                    CancelClusterArrivals();
+                    foreach (var player in sapi.World.AllOnlinePlayers.OfType<IServerPlayer>())
+                        if (waiting.Contains(player.PlayerUID)) ClusterMessages.Send(player, "err-arrival");
+                }
                 sapi!.Logger.Error("Seraph Civilization Simulation cluster generation failed: {0}/{1}. Published clusters and assignments retained; incomplete initial generation resumes on restart. Widen layout/climate settings or use ManualClusters.", found.Count, target);
                 return;
             }
@@ -73,11 +93,16 @@ public sealed partial class VscnCivilizationModSystem
             {
                 foreach (var player in sapi!.World.AllOnlinePlayers.OfType<IServerPlayer>())
                     ClusterMessages.Send(player, "reroll-broadcast");
-                state.PlayerAssignments.Clear(); pendingSpawns.Clear(); pendingSequentialAssignments.Clear();
+                state.PlayerAssignments.Clear(); CancelClusterArrivals();
+                state.CurrentActiveIndex = 0; state.CurrentClusterPlayerCount = 0;
             }
-            if (replace) { state.CurrentActiveIndex = 0; state.CurrentClusterPlayerCount = 0; }
             state.PendingClusterTarget = 0;
-            CompleteInitialization();
+            if (replace || !clustersReady) CompleteInitialization();
+            else
+            {
+                state.ClusterPlayerCounts.TryAdd(found.Count - 1, 0);
+                SaveClusterState();
+            }
             sapi!.Logger.Notification("Seraph Civilization Simulation generated {0} clusters in {1} attempts ({2:0.0}s); initial clusters were available as soon as validated.",
                 found.Count, attempts, System.Diagnostics.Stopwatch.GetElapsedTime(generationStarted).TotalSeconds);
         }
@@ -85,95 +110,155 @@ public sealed partial class VscnCivilizationModSystem
         {
             if (disposed) { generating = false; return; }
             if (found.Count >= target) { Finish(true); return; }
-            int x, z;
+            int x, z, batchStart = attempts;
             do
             {
-                if (attempts++ >= 20000) { Finish(false); return; }
+                if (attempts >= 20000) { Finish(false); return; }
+                if (attempts - batchStart >= 128)
+                {
+                    sapi.Event.RegisterCallback(_ => Next(), 1);
+                    return;
+                }
+                attempts++;
                 x = originX + random.Next(-settings.GlobalRadius, settings.GlobalRadius);
                 z = originZ + random.Next(-settings.GlobalRadius, settings.GlobalRadius);
-            } while (!WithinWorld(x, z) || found.Any(p => Distance(p.X, p.Z, x, z) < settings.MinDistanceBetween));
+            } while (!WithinWorld(x, z) || TooClose(x, z));
+            void Continue()
+            {
+                // A warm map can reject thousands of candidates without an async load.
+                if (attempts % 16 == 0) sapi.Event.RegisterCallback(_ => Next(), 1);
+                else sapi.Event.EnqueueMainThreadTask(Next, "vsscsmod-next-cluster");
+            }
+            void Sample()
+            {
+                try
+                {
+                    var pos = new BlockPos(x, 0, z);
+                    int y = sapi.World.BlockAccessor.GetTerrainMapheightAt(pos);
+                    if (y <= 0 || (settings.AvoidOceans && y <= sapi.World.SeaLevel)) { Continue(); return; }
+                    pos.Y = y;
+                    if (settings.AvoidExtremeClimate && sapi.World.BlockAccessor.GetClimateAt(pos, EnumGetClimateMode.WorldGenValues) is { } climate
+                        && (climate.Temperature < settings.MinTemperature || climate.Temperature > settings.MaxTemperature))
+                    { Continue(); return; }
+                    ValidateLand(x, z, settings, valid =>
+                    {
+                        if (valid)
+                        {
+                            found.Add(new ClusterPoint { X = x, Y = y, Z = z });
+                            if (found.Count >= target) { Finish(true); return; }
+                            if (!replace)
+                            {
+                                // Publish append-only indices. Only the first point unblocks waiting players.
+                                if (!clustersReady) CompleteInitialization();
+                                else
+                                {
+                                    state.ClusterPlayerCounts[found.Count - 1] = 0;
+                                    SaveClusterState();
+                                }
+                                sapi.Logger.Notification("Seraph Civilization Simulation cluster #{0} ready after {1:0.0}s ({2}/{3}).",
+                                    found.Count - 1, System.Diagnostics.Stopwatch.GetElapsedTime(generationStarted).TotalSeconds, found.Count, target);
+                            }
+                        }
+                        Continue();
+                    }, () => Finish(false));
+                }
+                catch (Exception ex) { sapi.Logger.Error("Seraph Civilization Simulation cluster sampling failed: {0}", ex); Finish(false); }
+            }
             try
             {
-                LoadColumn(x, z, () =>
+                if (sapi.WorldManager.GetMapChunk(x / GlobalConstants.ChunkSize, z / GlobalConstants.ChunkSize)?.CurrentPass == EnumWorldGenPass.Done)
+                    Sample();
+                else
                 {
-                    try
-                    {
-                        int y = sapi!.World.BlockAccessor.GetTerrainMapheightAt(new BlockPos(x, 0, z));
-                        var climate = sapi.World.BlockAccessor.GetClimateAt(new BlockPos(x, y, z), EnumGetClimateMode.WorldGenValues);
-                        if (y <= 0 || (settings.AvoidOceans && y <= sapi.World.SeaLevel) ||
-                            (settings.AvoidExtremeClimate && climate != null && (climate.Temperature < settings.MinTemperature || climate.Temperature > settings.MaxTemperature)))
-                        { Next(); return; }
-                        ValidateLand(x, z, settings, valid =>
-                        {
-                            if (valid)
-                            {
-                                found.Add(new ClusterPoint { X = x, Y = y, Z = z });
-                                if (!replace)
-                                {
-                                    // Publish append-only indices immediately. Do not wait for the entire layout
-                                    // before allowing ready players to find a safe landing and teleport.
-                                    state.Clusters = new List<ClusterPoint>(found);
-                                    CompleteInitialization();
-                                    sapi.Logger.Notification("Seraph Civilization Simulation cluster #{0} ready after {1:0.0}s ({2}/{3}); player assignment enabled.",
-                                        found.Count - 1, System.Diagnostics.Stopwatch.GetElapsedTime(generationStarted).TotalSeconds, found.Count, target);
-                                }
-                            }
-                            // Yield to player loading/teleport work between candidates.
-                            sapi.Event.EnqueueMainThreadTask(Next, "vsscsmod-next-cluster");
-                        }, () => Finish(false));
-                    }
-                    catch (Exception ex) { sapi!.Logger.Error("Seraph Civilization Simulation cluster sampling failed: {0}", ex); Finish(false); }
-                });
+                    var complete = WatchClusterRequest(() => Finish(false));
+                    LoadColumn(x, z, () => { if (complete()) Sample(); });
+                }
             }
-            catch (Exception ex) { sapi!.Logger.Error("Seraph Civilization Simulation could not load cluster candidate: {0}", ex); Finish(false); }
+            catch (Exception ex) { sapi.Logger.Error("Seraph Civilization Simulation could not load cluster candidate: {0}", ex); Finish(false); }
         }
         Next();
         return true;
     }
 
+    // Only one generation request is outstanding. Ignore late results after a timeout.
+    private Func<bool> WatchClusterRequest(Action failed)
+    {
+        bool pending = true;
+        long timer = sapi!.Event.RegisterCallback(_ =>
+        {
+            if (!pending || disposed) return;
+            pending = false;
+            failed();
+        }, ClusterCallbackTimeoutMs);
+        return () =>
+        {
+            if (!pending || disposed) return false;
+            pending = false;
+            sapi.Event.UnregisterCallback(timer);
+            return true;
+        };
+    }
+
     private void ValidateLand(int x, int z, ClusterConfig settings, Action<bool> done, Action failed)
     {
-        int land = 0, index = 0, r = settings.LandValidationRadius;
         int needed = RequiredLandSamples(settings.MinLandRatio);
-        var cached = new Dictionary<(int X, int Z), ushort[]>();
+        if (needed == 0) { done(true); return; }
+        int r = settings.LandValidationRadius, sea = sapi!.World.SeaLevel, land = 0, remaining = 25;
+        const int size = GlobalConstants.ChunkSize;
+        // Count every available sample before generating any missing columns. Repeated
+        // offsets at small radii retain their weight in the original 5 by 5 grid.
+        Dictionary<(int X, int Z), List<int>>? missing = null;
+        for (int i = 0; i < 25; i++)
+        {
+            int px = x + (int)(-r + 2.0 * r * (i / 5) / 4), pz = z + (int)(-r + 2.0 * r * (i % 5) / 4);
+            if (WithinWorld(px, pz))
+            {
+                int cx = px / size, cz = pz / size, offset = pz % size * size + px % size;
+                var heights = sapi.WorldManager.GetMapChunk(cx, cz)?.WorldGenTerrainHeightMap;
+                if (heights == null || offset >= heights.Length || heights[offset] == 0)
+                {
+                    missing ??= [];
+                    if (!missing.TryGetValue((cx, cz), out var offsets)) missing[(cx, cz)] = offsets = [];
+                    offsets.Add(offset);
+                    continue;
+                }
+                if (heights[offset] > sea) land++;
+            }
+            remaining--;
+            if (land >= needed || land + remaining < needed) { done(land >= needed); return; }
+        }
+        var requests = missing!.GetEnumerator();
         void Next()
         {
             if (disposed) { generating = false; return; }
-            if (land >= needed) { done(true); return; }
-            if (land + 25 - index < needed) { done(false); return; }
-            int ix = index / 5, iz = index++ % 5;
-            int px = x + (int)(-r + 2.0 * r * ix / 4), pz = z + (int)(-r + 2.0 * r * iz / 4);
-            if (!WithinWorld(px, pz)) { Next(); return; }
-            int cx = px / GlobalConstants.ChunkSize, cz = pz / GlobalConstants.ChunkSize;
-            int offset = (pz % GlobalConstants.ChunkSize) * GlobalConstants.ChunkSize + px % GlobalConstants.ChunkSize;
-            // Candidate loading often already generated neighboring columns. Reuse their terrain
-            // maps instead of asking world generators to reproduce them with PeekChunkColumn.
-            if (!cached.ContainsKey((cx, cz)) && sapi!.WorldManager.GetMapChunk(cx, cz)?.WorldGenTerrainHeightMap is { } loadedHeights
-                && offset < loadedHeights.Length && loadedHeights[offset] > 0)
-                cached[(cx, cz)] = loadedHeights;
-            if (cached.TryGetValue((cx, cz), out var existing))
-            {
-                if (offset >= existing.Length || existing[offset] == 0) throw new InvalidDataException($"No terrain height at {px}, {pz}.");
-                if (existing[offset] > sapi!.World.SeaLevel) land++;
-                Next();
-                return;
-            }
-            sapi!.WorldManager.PeekChunkColumn(cx, cz, new ChunkPeekOptions
+            if (land >= needed || land + remaining < needed || !requests.MoveNext()) { done(land >= needed); return; }
+            var ((cx, cz), offsets) = requests.Current;
+            var complete = WatchClusterRequest(failed);
+            sapi.WorldManager.PeekChunkColumn(cx, cz, new ChunkPeekOptions
             {
                 UntilPass = EnumWorldGenPass.Terrain,
                 OnGenerated = columns =>
                 {
-                    ushort[]? heightsCopy = null;
-                    if (columns.TryGetValue(new Vec2i(cx, cz), out var chunks) && chunks.Length > 0 && chunks[0]?.MapChunk?.WorldGenTerrainHeightMap is { } heights)
-                        heightsCopy = (ushort[])heights.Clone();
+                    // The generator owns the height map. Pass only the count to the main thread.
+                    int count = -1;
+                    if (columns.TryGetValue(new Vec2i(cx, cz), out var chunks) && chunks.Length > 0
+                        && chunks[0]?.MapChunk?.WorldGenTerrainHeightMap is { } heights)
+                    {
+                        count = 0;
+                        foreach (int offset in offsets)
+                        {
+                            if (offset >= heights.Length || heights[offset] == 0) { count = -1; break; }
+                            if (heights[offset] > sea) count++;
+                        }
+                    }
                     sapi.Event.EnqueueMainThreadTask(() =>
                     {
-                        if (disposed) { generating = false; return; }
+                        if (!complete()) return;
                         try
                         {
-                            if (heightsCopy == null || offset >= heightsCopy.Length || heightsCopy[offset] == 0) throw new InvalidDataException($"No terrain height at {px}, {pz}.");
-                            cached[(cx, cz)] = heightsCopy;
-                            if (heightsCopy[offset] > sapi.World.SeaLevel) land++;
+                            if (count < 0) throw new InvalidDataException($"No terrain heights for column {cx}, {cz}.");
+                            land += count;
+                            remaining -= offsets.Count;
                             Next();
                         }
                         catch (Exception ex) { sapi.Logger.Error("Seraph Civilization Simulation terrain sampling failed: {0}", ex); failed(); }
@@ -197,18 +282,31 @@ public sealed partial class VscnCivilizationModSystem
     }
 
     private bool WithinWorld(int x, int z) => x >= 2 && z >= 2 && x < sapi!.WorldManager.MapSizeX - 2 && z < sapi.WorldManager.MapSizeZ - 2;
-    private static double Distance(int ax, int az, int bx, int bz) => Math.Sqrt(Math.Pow((double)ax - bx, 2) + Math.Pow((double)az - bz, 2));
 
     private void InvalidatePendingSpawn(string uid)
     {
         pendingSpawns.Remove(uid);
         pendingSequentialAssignments.Remove(uid);
+        ReleaseClusterArrival(uid);
     }
     private void AssignIfNeeded(IServerPlayer p)
     {
-        bool validationPending = config.ModPolicy.Enabled && pendingReports.ContainsKey(p.PlayerUID);
-        if (!config.Clusters.Enabled || !clustersReady || state.PlayerAssignments.ContainsKey(p.PlayerUID) || tribeState.FindMember(p.PlayerUID) != null || !readyPlayers.Contains(p.PlayerUID) || (!verifiedPlayers.Contains(p.PlayerUID) && !validationPending) || pendingSpawns.ContainsKey(p.PlayerUID)) return;
-        AssignAndTeleport(p);
+        string uid = p.PlayerUID;
+        if (pendingSpawns.ContainsKey(uid) || !readyPlayers.Contains(uid)) return;
+        bool validationPending = config.ModPolicy.Enabled && pendingReports.ContainsKey(uid);
+        if (!config.Clusters.Enabled || (!clustersReady && !generating) || p.Entity?.Alive != true
+            || state.PlayerAssignments.ContainsKey(uid) || tribeState.FindMember(uid) != null
+            || (!verifiedPlayers.Contains(uid) && !validationPending))
+        {
+            ReleaseClusterArrival(uid);
+            return;
+        }
+        if (clustersReady) AssignAndTeleport(p);
+        else
+        {
+            ProtectClusterArrival(p);
+            ClusterMessages.Send(p, "waiting");
+        }
     }
 
     private IEnumerable<(int X, int Z)> SpawnCandidates(int centerX, int centerZ, int radius)
@@ -290,39 +388,48 @@ public sealed partial class VscnCivilizationModSystem
     private void FindSafeLanding(IEnumerable<(int X, int Z)> candidates, Func<bool> active,
         Action<int, int, int> onFound, Action onFailed, System.Func<int, int, bool>? accept = null)
     {
-        var iterator = candidates.GetEnumerator();
-        bool finished = false;
-        void Finish()
-        {
-            if (finished) return;
-            finished = true;
-            iterator.Dispose();
-        }
+        const int size = GlobalConstants.ChunkSize;
+        // Keep the first (random or requested) column first. Check all its candidates
+        // while it is resident, without requesting it again for another nearby point.
+        var columns = candidates.GroupBy(p => (X: p.X / size, Z: p.Z / size)).GetEnumerator();
         void TryNext()
         {
-            if (finished) return;
-            if (!active()) { Finish(); return; }
-            if (!iterator.MoveNext()) { Finish(); onFailed(); return; }
-            var (x, z) = iterator.Current;
-            bool callbackStarted = false;
-            try
+            if (!active()) { columns.Dispose(); return; }
+            if (!columns.MoveNext()) { columns.Dispose(); onFailed(); return; }
+            var group = columns.Current;
+            var (cx, cz) = group.Key;
+            void CheckColumn()
             {
-                LoadColumn(x, z, () =>
+                if (!active()) { columns.Dispose(); return; }
+                foreach (var (x, z) in group)
                 {
-                    callbackStarted = true;
-                    if (finished) return;
-                    if (!active()) { Finish(); return; }
-                    int? y = null;
-                    try { y = SafeLandingY(x, z); }
-                    catch (Exception ex) { sapi!.Logger.Warning("Seraph Civilization Simulation rejected spawn candidate ({0},{1}): {2}", x, z, ex.Message); }
-                    if (y.HasValue && (accept == null || accept(x, z))) { Finish(); onFound(x, y.Value, z); return; }
-                    TryNext();
-                });
+                    int? y;
+                    try
+                    {
+                        y = SafeLandingY(x, z);
+                        if (!y.HasValue || (accept != null && !accept(x, z))) continue;
+                    }
+                    catch (Exception ex)
+                    {
+                        sapi!.Logger.Warning("Seraph Civilization Simulation rejected spawn candidate ({0},{1}): {2}", x, z, ex.Message);
+                        continue;
+                    }
+                    columns.Dispose();
+                    onFound(x, y.Value, z);
+                    return;
+                }
+                TryNext();
             }
+            if (accept == null)
+            {
+                RequestLandingColumn((cx, cz), active, CheckColumn, TryNext);
+                return;
+            }
+            // Reincarnation has its own session and territory revalidation.
+            try { LoadColumn(cx * size, cz * size, CheckColumn); }
             catch (Exception ex)
             {
-                if (callbackStarted) throw;
-                sapi!.Logger.Warning("Seraph Civilization Simulation could not load spawn candidate ({0},{1}): {2}", x, z, ex.Message);
+                sapi!.Logger.Warning("Seraph Civilization Simulation could not load spawn column ({0},{1}): {2}", cx, cz, ex.Message);
                 TryNext();
             }
         }
@@ -331,57 +438,90 @@ public sealed partial class VscnCivilizationModSystem
 
     private void AssignAndTeleport(IServerPlayer player, int? fixedCluster = null, int? nearX = null, int? nearZ = null)
     {
-        if (!clustersReady || state.Clusters.Count == 0) return;
-        bool firstAssignment = !state.PlayerAssignments.ContainsKey(player.PlayerUID);
-        InvalidatePendingSpawn(player.PlayerUID);
+        if (!clustersReady || state.Clusters.Count == 0 || player.Entity == null || !readyPlayers.Contains(player.PlayerUID)) return;
+        string uid = player.PlayerUID;
+        pendingSequentialAssignments.Remove(uid);
         int index = fixedCluster ?? ChooseCluster();
         var center = state.Clusters[index];
-        var token = Guid.NewGuid();
-        pendingSpawns[player.PlayerUID] = token;
         long order = 0;
         if (!fixedCluster.HasValue && config.Clusters.AssignmentMode == ClusterAssignmentMode.Sequential)
         {
             order = ++nextAssignmentOrder;
-            pendingSequentialAssignments[player.PlayerUID] = (index, order);
+            pendingSequentialAssignments[uid] = (index, order);
         }
-        ClusterMessages.Send(player, "assigning", index);
-        long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
-        bool Active() => pendingSpawns.TryGetValue(player.PlayerUID, out var current) && current == token
-            && readyPlayers.Contains(player.PlayerUID) && player.Entity != null;
         var candidates = nearX.HasValue && nearZ.HasValue
             ? NearbyCandidates(nearX.Value, nearZ.Value)
             : SpawnCandidates(center.X, center.Z, config.Clusters.ClusterRadius);
-        FindSafeLanding(candidates, Active,
-            (x, y, z) =>
+        long startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        TeleportToCluster(player, index, candidates, (x, y, z) =>
+        {
+            player.SetSpawnPosition(new PlayerSpawnPos(x, y, z));
+            bool firstAssignment = !state.PlayerAssignments.TryGetValue(uid, out int previous);
+            if (!firstAssignment && previous != index && state.ClusterPlayerCounts.ContainsKey(previous))
+                state.ClusterPlayerCounts[previous]--;
+            if (firstAssignment || previous != index)
+                state.ClusterPlayerCounts[index] = state.ClusterPlayerCounts.GetValueOrDefault(index) + 1;
+            state.PlayerAssignments[uid] = index;
+            if (order > lastCommittedAssignmentOrder)
             {
-                try
+                CommitClusterAssignment(index, fixedCluster.HasValue);
+                lastCommittedAssignmentOrder = order;
+            }
+            SaveClusterState();
+            if (firstAssignment)
+                ClusterMessages.Send(player, "join", index, config.Clusters.ClusterRadius, state.ClusterPlayerCounts[index]);
+            else ClusterMessages.Send(player, "landed", index);
+            if (guidanceOffers.ContainsKey(uid)) SendGuidance(player);
+            sapi!.Logger.Notification("Seraph Civilization Simulation assigned {0} to cluster #{1} in {2:0.0}s.",
+                player.PlayerName, index, System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalSeconds);
+        });
+    }
+
+    private void TeleportToCluster(IServerPlayer player, int index, IEnumerable<(int X, int Z)> candidates,
+        Action<int, int, int>? landed)
+    {
+        string uid = player.PlayerUID;
+        var entity = player.Entity;
+        if (teleportTimeouts.Remove(uid, out long timer)) sapi!.Event.UnregisterCallback(timer);
+        var token = pendingSpawns[uid] = Guid.NewGuid();
+        bool Active()
+        {
+            if (disposed || !pendingSpawns.TryGetValue(uid, out var current) || current != token) return false;
+            if (readyPlayers.Contains(uid) && player.Entity == entity) return true;
+            InvalidatePendingSpawn(uid);
+            return false;
+        }
+        void Failed(Exception? error = null)
+        {
+            if (!Active()) return;
+            InvalidatePendingSpawn(uid);
+            sapi!.Logger.Warning("Seraph Civilization Simulation could not land {0} at cluster #{1}: {2}",
+                player.PlayerName, index, error?.Message ?? "no safe landing");
+            ClusterMessages.Send(player, error == null ? "err-no-safe-spawn" : "err-arrival");
+        }
+        void Teleport(int x, int y, int z)
+        {
+            try
+            {
+                teleportTimeouts[uid] = sapi!.Event.RegisterCallback(_ => Failed(new TimeoutException("Teleport callback timed out.")), ClusterCallbackTimeoutMs);
+                entity.TeleportToDouble(x + .5, y, z + .5, () =>
                 {
-                    player.Entity.TeleportToDouble(x + .5, y, z + .5);
-                    player.Entity.Pos.Motion.Set(0, 0, 0);
-                    player.SetSpawnPosition(new PlayerSpawnPos(x, y, z));
-                    state.PlayerAssignments[player.PlayerUID] = index;
-                    if (order > lastCommittedAssignmentOrder)
-                    {
-                        CommitClusterAssignment(index, fixedCluster.HasValue);
-                        lastCommittedAssignmentOrder = order;
-                    }
-                    RebuildClusterCounts(); SaveState();
-                    if (firstAssignment)
-                        ClusterMessages.Send(player, "join", index, config.Clusters.ClusterRadius, state.ClusterPlayerCounts.GetValueOrDefault(index));
-                    else ClusterMessages.Send(player, "landed", index);
-                    if (guidanceOffers.ContainsKey(player.PlayerUID)) SendGuidance(player);
-                    sapi!.Logger.Notification("Seraph Civilization Simulation assigned {0} to cluster #{1} in {2:0.0}s.",
-                        player.PlayerName, index, System.Diagnostics.Stopwatch.GetElapsedTime(startedAt).TotalSeconds);
-                }
-                catch (Exception ex) { sapi!.Logger.Error("Seraph Civilization Simulation teleport failed for {0}: {1}", player.PlayerName, ex); }
-                finally { InvalidatePendingSpawn(player.PlayerUID); }
-            },
-            () =>
-            {
-                InvalidatePendingSpawn(player.PlayerUID);
-                ClusterMessages.Send(player, "err-no-safe-spawn");
-                sapi!.Logger.Warning("Seraph Civilization Simulation found no safe landing near cluster #{0} for {1}; previous spawn retained.", index, player.PlayerName);
-            });
+                    if (!Active()) return;
+                    InvalidatePendingSpawn(uid);
+                    entity.Pos.Motion.Set(0, 0, 0);
+                    try { landed?.Invoke(x, y, z); }
+                    catch (Exception ex) { sapi!.Logger.Error("Seraph Civilization Simulation landing failed for {0}: {1}", player.PlayerName, ex); }
+                });
+            }
+            catch (Exception ex) { Failed(ex); }
+        }
+        try
+        {
+            ProtectClusterArrival(player);
+            if (landed != null) ClusterMessages.Send(player, "assigning", index);
+            FindSafeLanding(candidates, Active, Teleport, () => Failed());
+        }
+        catch (Exception ex) { Failed(ex); }
     }
 
     private int ChooseCluster()
@@ -420,12 +560,29 @@ public sealed partial class VscnCivilizationModSystem
     {
         var spawn = sapi!.World.DefaultSpawnPosition.AsBlockPos;
         var online = sapi.World.AllOnlinePlayers.Select(p => p.PlayerUID).ToHashSet();
-        var names = sapi.PlayerData.PlayerDataByUid.ToDictionary(k => k.Key, k => k.Value.LastKnownPlayername);
-        return new ClusterViewPacket { WorldSpawnX = spawn.X, WorldSpawnZ = spawn.Z, Clusters = state.Clusters.Select((p, i) =>
+        var names = sapi.PlayerData.PlayerDataByUid;
+        var view = new ClusterViewPacket { WorldSpawnX = spawn.X, WorldSpawnZ = spawn.Z };
+        string mode = config.Clusters.AssignmentMode.ToString();
+        foreach (var point in state.Clusters)
         {
-            var members = state.PlayerAssignments.Where(k => k.Value == i).Select(k => k.Key).ToList();
-            return new ClusterViewItem { Index = i, X = p.X, Y = p.Y, Z = p.Z, PlayerCount = members.Count, OnlineCount = members.Count(online.Contains), Radius = config.Clusters.ClusterRadius, Capacity = config.Clusters.MaxPlayersPerCluster, Active = i == state.CurrentActiveIndex && config.Clusters.AssignmentMode == ClusterAssignmentMode.Sequential, AssignmentMode = config.Clusters.AssignmentMode.ToString(), Players = members.Select(uid => names.GetValueOrDefault(uid, uid)).OrderBy(n => n).ToList() };
-        }).ToList() };
+            int index = view.Clusters.Count;
+            view.Clusters.Add(new ClusterViewItem
+            {
+                Index = index, X = point.X, Y = point.Y, Z = point.Z, Radius = config.Clusters.ClusterRadius,
+                Capacity = config.Clusters.MaxPlayersPerCluster, AssignmentMode = mode,
+                Active = index == state.CurrentActiveIndex && config.Clusters.AssignmentMode == ClusterAssignmentMode.Sequential
+            });
+        }
+        foreach (var (uid, index) in state.PlayerAssignments)
+        {
+            if ((uint)index >= view.Clusters.Count) continue;
+            var item = view.Clusters[index];
+            item.PlayerCount++;
+            if (online.Contains(uid)) item.OnlineCount++;
+            item.Players.Add(names.TryGetValue(uid, out var data) ? data.LastKnownPlayername : uid);
+        }
+        foreach (var item in view.Clusters) item.Players.Sort();
+        return view;
     }
 
     private TextCommandResult ClusterInfo(IServerPlayer? player)
@@ -478,14 +635,9 @@ public sealed partial class VscnCivilizationModSystem
             if (!int.TryParse(words.PopWord(""), out int index) || index < 0 || index >= state.Clusters.Count)
                 return TextCommandResult.Error(L("err-range", state.Clusters.Count - 1));
             var point = state.Clusters[index];
-            FindSafeLanding(SpawnCandidates(point.X, point.Z, config.Clusters.ClusterRadius),
-                () => readyPlayers.Contains(caller.PlayerUID) && caller.Entity != null,
-                (x, y, z) =>
-                {
-                    caller.Entity.TeleportToDouble(x + .5, y, z + .5);
-                    caller.Entity.Pos.Motion.Set(0, 0, 0);
-                },
-                () => ClusterMessages.Send(caller, "err-no-safe-spawn"));
+            if (!readyPlayers.Contains(caller.PlayerUID) || caller.Entity == null || pendingSpawns.ContainsKey(caller.PlayerUID))
+                return TextCommandResult.Error(L("err-not-ready"));
+            TeleportToCluster(caller, index, SpawnCandidates(point.X, point.Z, config.Clusters.ClusterRadius), null);
             var origin = sapi!.World.DefaultSpawnPosition.AsBlockPos;
             return TextCommandResult.Success(L("tp-teleporting", index, point.X - origin.X, point.Z - origin.Z));
         }
@@ -510,8 +662,8 @@ public sealed partial class VscnCivilizationModSystem
         if (action == "resetall")
         {
             int previous = state.PlayerAssignments.Count;
-            state.PlayerAssignments.Clear(); pendingSpawns.Clear(); pendingSequentialAssignments.Clear(); state.CurrentActiveIndex = 0; state.CurrentClusterPlayerCount = 0;
-            RebuildClusterCounts(); SaveState();
+            state.PlayerAssignments.Clear(); CancelClusterArrivals(); state.CurrentActiveIndex = 0; state.CurrentClusterPlayerCount = 0;
+            RebuildClusterCounts(); SaveClusterState();
             foreach (var p in sapi!.World.AllOnlinePlayers.OfType<IServerPlayer>()) AssignIfNeeded(p);
             return TextCommandResult.Success(L("resetall-done", previous));
         }

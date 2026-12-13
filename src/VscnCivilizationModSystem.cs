@@ -435,10 +435,15 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         if (tribeState.Tribes.RemoveAll(t => t.Members.Count < 2 && !t.AllowsSolo) > 0 || soloChanged) SaveState();
     }
 
+    private void SaveClusterState()
+    {
+        if (clustersReady && !disposed) sapi!.WorldManager.SaveGame.StoreData(StateKey, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(state)));
+    }
+
     private void SaveState()
     {
         if (sapi == null || disposed) return;
-        if (clustersReady) sapi.WorldManager.SaveGame.StoreData(StateKey, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(state)));
+        SaveClusterState();
         sapi.WorldManager.SaveGame.StoreData(ResetStateKey, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(resetState)));
         sapi.WorldManager.SaveGame.StoreData(TribeStateKey, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(tribeState)));
         sapi.WorldManager.SaveGame.StoreData(TechnologyStateKey, System.Text.Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(technologyState)));
@@ -448,6 +453,7 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
 
     private void OnJoin(IServerPlayer player)
     {
+        PrepareClusterArrival(player);
         player.Entity?.WatchedAttributes.SetBool("vsscsCoreSelected", false);
         SyncSleepInteractionSetting(player);
         if (resetState.NeedsReset(player.PlayerUID) && ResetDeaths(player, broadcast: false))
@@ -486,14 +492,12 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
     private void HandleVerifiedPlayer(IServerPlayer player)
     {
         if (!readyPlayers.Contains(player.PlayerUID)) return;
-        if (!verifiedPlayers.Contains(player.PlayerUID) &&
-            !(config.ModPolicy.Enabled && pendingReports.ContainsKey(player.PlayerUID))) return;
-        // Saved assignments already identify returning players, including after server restart.
-        if (!state.PlayerAssignments.ContainsKey(player.PlayerUID)) AssignIfNeeded(player);
+        AssignIfNeeded(player);
     }
 
     private void OnDisconnect(IServerPlayer player)
     {
+        InvalidatePendingSpawn(player.PlayerUID);
         RecordTribeActivity(player, true);
         SaveState();
         rosterRequests.Remove(player.PlayerUID);
@@ -507,7 +511,6 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         readyPlayers.Remove(player.PlayerUID);
         verifiedPlayers.Remove(player.PlayerUID);
         pendingReports.Remove(player.PlayerUID);
-        InvalidatePendingSpawn(player.PlayerUID);
         RemovePendingTribeActions(player.PlayerUID);
         territoryPresence.Remove(player.PlayerUID);
         territoryDiscoveryPresence.Remove(player.PlayerUID);
@@ -677,6 +680,7 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         StopEconomy();
         coinageEconomy?.Dispose(); coinageEconomy = null;
         disposed = true;
+        CancelClusterArrivals();
         markerClipboards.Clear();
         if (sapi != null) sapi.Event.PlayerRespawn -= OnPlayerRespawn;
         UninstallSleepInteractionRestrictions();
