@@ -13,6 +13,30 @@ namespace SeraphCivilizationSimulation;
 
 public sealed class PackLightingSystem : ModSystem
 {
+    // This name is sent in item packets and predates the move to vsscsmod.
+    internal const string LampItemClass = "VsscpLampItem";
+
+    internal static bool EnsureLampItem(ICoreAPI api)
+    {
+        try
+        {
+            var mapped = api.ClassRegistry.GetItemClass(LampItemClass);
+            if (mapped == null)
+            {
+                api.RegisterItemClass(LampItemClass, typeof(FuelLampItem));
+                mapped = api.ClassRegistry.GetItemClass(LampItemClass);
+            }
+            if (mapped == typeof(FuelLampItem)) return true;
+            api.Logger.Error("[vsscsmod] {0} expected {1} to map to FuelLampItem, found {2}. Check duplicate mods and restart completely.",
+                api.Side, LampItemClass, mapped?.AssemblyQualifiedName ?? "<unregistered>");
+        }
+        catch (Exception ex)
+        {
+            api.Logger.Error("[vsscsmod] {0} failed to register {1}. Check duplicate mods and restart completely. {2}", api.Side, LampItemClass, ex);
+        }
+        return false;
+    }
+
     private readonly Dictionary<int, byte[]> oldLights = new();
     private ICoreServerAPI? server;
     private Harmony? harmony;
@@ -25,9 +49,9 @@ public sealed class PackLightingSystem : ModSystem
 
     public override void Start(ICoreAPI api)
     {
+        EnsureLampItem(api);
         api.RegisterBlockClass("VsscpWoodLamp", typeof(FuelWoodLamp));
         api.RegisterBlockClass("VsscpOilLamp", typeof(FuelOilLamp));
-        api.RegisterItemClass("VsscpLampItem", typeof(FuelLampItem));
         api.RegisterBlockEntityClass("VsscpLamp", typeof(PlacedFuelLamp));
         api.RegisterBlockEntityBehaviorClass("VsscpStoredLamp", typeof(StoredLampLight));
         if (!api.ModLoader.IsModEnabled("candela")) return;

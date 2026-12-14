@@ -17,7 +17,7 @@ try {
     foreach ($file in @('vsscsmod.dll', 'Markdig.dll', 'AngleSharp.dll')) {
         Copy-Item -LiteralPath (Join-Path $output $file) -Destination $stage
     }
-    foreach ($file in @('modinfo.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt')) {
+    foreach ($file in @('modinfo.json', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.txt')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $stage
     }
     foreach ($directory in @('assets')) {

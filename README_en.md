@@ -1,10 +1,14 @@
 # Seraph Civilization Simulation
 
-[简体中文](README.md)
+[简体中文](README.md) · [Changelog](CHANGELOG.md)
 
-Seraph Civilization Simulation (`vsscsmod`), version **1.0.5**.
+Seraph Civilization Simulation (`vsscsmod`), version **1.0.6**.
 
 Supports Vintage Story 1.22.3–1.22.7. Install on both the client and server.
+
+Exit the game completely and restart after updating mods containing DLLs. Once 1.0.6 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
+
+If joining fails with a missing `vsscsmod.channel` or `VsscpLampItem`, check the game's `Mods` directory and the data directory's `Mods` and `ModsByServer` folders. Enable only the version matching the server. `vsscsmod.dll` registers `VsscpLampItem` as the compatibility name for `FuelLampItem`.
 
 ## Features
 

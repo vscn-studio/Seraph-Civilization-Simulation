@@ -66,13 +66,17 @@ public sealed class PackLightingAssets : ModSystem
             Lamp(api, "primitivesurvival:blocktypes/wood/woodlantern.json", "VsscpWoodLamp");
         if (api.ModLoader.IsModEnabled("bricklayers"))
             Lamp(api, "bricklayers:blocktypes/clay/oillampporcelain.json", "VsscpOilLamp");
-        if (api.ModLoader.IsModEnabled("shipwright"))
+        // Other systems may have changed the mapping since Start. Never publish an unresolved item class.
+        if (PackLightingSystem.EnsureLampItem(api))
         {
-            Lamp(api, "shipwright:itemtypes/attachments/shiplantern.json", "VsscpLampItem");
-            Lamp(api, "shipwright:itemtypes/attachments/boatdeco-punter.json", "VsscpLampItem");
+            if (api.ModLoader.IsModEnabled("shipwright"))
+            {
+                Lamp(api, "shipwright:itemtypes/attachments/shiplantern.json", PackLightingSystem.LampItemClass);
+                Lamp(api, "shipwright:itemtypes/attachments/boatdeco-punter.json", PackLightingSystem.LampItemClass);
+            }
+            if (api.ModLoader.IsModEnabled("cartwrightscaravan"))
+                Lamp(api, "cartwrightscaravan:itemtypes/wearable/cartsmetalextra.json", PackLightingSystem.LampItemClass);
         }
-        if (api.ModLoader.IsModEnabled("cartwrightscaravan"))
-            Lamp(api, "cartwrightscaravan:itemtypes/wearable/cartsmetalextra.json", "VsscpLampItem");
         Edit(api, "game:blocktypes/groundstorage.json", root =>
             ((JArray)root["entityBehaviors"]!).Add(new JObject { ["name"] = "VsscpStoredLamp" }));
     }
@@ -80,7 +84,7 @@ public sealed class PackLightingAssets : ModSystem
     private static void Lamp(ICoreAPI api, string path, string type) => Edit(api, path, root =>
     {
         root["class"] = type;
-        if (type != "VsscpLampItem") root["entityClass"] = "VsscpLamp";
+        if (type != PackLightingSystem.LampItemClass) root["entityClass"] = "VsscpLamp";
         if (path.Contains("boatdeco"))
             root["lightHsvByType"]!["*lanterns-*"] = new JArray(7, 3, 18);
     });

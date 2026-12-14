@@ -31,8 +31,16 @@ public sealed partial class VscnClientModSystem : ModSystem
     private TerritoryNameHud? territoryNameHud;
     public override bool ShouldLoad(EnumAppSide side) => side == EnumAppSide.Client;
 
+    public override void StartPre(ICoreAPI api) => ClientModRestartGuard.Install(api.Logger);
+
     public override void StartClientSide(ICoreClientAPI api)
     {
+        channel = api.Network.GetChannel(VscnCivilizationModSystem.ChannelName);
+        if (channel == null)
+        {
+            api.Logger.Error("[vsscsmod] Missing {0}. Restart the game completely before reconnecting.", VscnCivilizationModSystem.ChannelName);
+            return;
+        }
         capi = api;
         GuiDialogMapSettings.Load(api);
         ImmersiveMapCompatibility.OpenDrawingDialog = native =>
@@ -51,8 +59,7 @@ public sealed partial class VscnClientModSystem : ModSystem
         economyCatalog = new(api);
         api.Event.TestBlockAccess += OnSleepingBlockAccess;
         territoryRenderer = new TerritoryRenderer(api);
-        channel = api.Network.GetChannel(VscnCivilizationModSystem.ChannelName)
-            .SetMessageHandler<CivilizationSnapshotPacket>(OnCivilizationSnapshot)
+        channel.SetMessageHandler<CivilizationSnapshotPacket>(OnCivilizationSnapshot)
             .SetMessageHandler<EconomySnapshot>(OnEconomySnapshot)
             .SetMessageHandler<EconomyTradeView>(OnEconomyTrade)
             .SetMessageHandler<EconomyCatalogPacket>(packet => (economyCatalog ??= new(api)).Receive(packet))

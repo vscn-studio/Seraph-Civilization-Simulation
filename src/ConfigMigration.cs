@@ -32,7 +32,7 @@ internal static class ConfigMigration
         foreach (var rule in config.ModPolicy.Mods.Where(r => r.ModId.Equals("vsscmmod", StringComparison.OrdinalIgnoreCase)))
         {
             rule.ModId = "vsscsmod";
-            rule.Version = "1.0.5";
+            rule.Version = "1.0.6";
             renamed = true;
         }
         if (old != null)
@@ -40,7 +40,7 @@ internal static class ConfigMigration
             foreach (var rule in config.ModPolicy.Mods.Where(r => r.ModId.Equals("vscncivilizationsimulation", StringComparison.OrdinalIgnoreCase)))
             {
                 rule.ModId = "vsscsmod";
-                rule.Version = "1.0.5";
+                rule.Version = "1.0.6";
             }
             api.StoreModConfig(config, Main);
         }
