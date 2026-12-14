@@ -52,6 +52,7 @@ internal sealed class ChiselToolsSurvivalCompatibility : IDisposable
             Patch("chisel.src.ItemPantograph", "OnHeldInteractStart", nameof(BeforePantographInteract));
             Patch("chisel.src.ItemPantograph", "SetToolMode", nameof(BeforeSetPantographMode));
             Patch("chisel.src.ItemPantograph", "ModifyChiseledBlock", nameof(BeforePlaneHit));
+            Patch("chisel.src.ItemHandPlaner", "ModifyChiseledBlock", nameof(BeforePlaneHit));
             var pantographInteract = AccessTools.DeclaredMethod(pantograph, "OnHeldInteractStart");
             harmony.Patch(pantographInteract, postfix: new HarmonyMethod(typeof(ChiselToolsSurvivalCompatibility), nameof(AfterPantographInteract)));
             var pantographAttack = AccessTools.DeclaredMethod(pantograph, "OnHeldAttackStart");
@@ -206,8 +207,9 @@ internal sealed class ChiselToolsSurvivalCompatibility : IDisposable
 
     private static bool BeforePlaneHit(ref BlockSelection __0, ref int __result)
     {
-        if (__0?.HitPosition is not { } hit || __0.Face is not { } face) return true;
-        const double tolerance = 1e-6; // Block-local ray/float error, far below one 1/16 voxel.
+        if (__0?.HitPosition is not { } hit || __0.Face is not { } face) { __result = 0; return false; }
+        // Allow one hand-packet coordinate step plus local ray rounding.
+        const double tolerance = 1d / 16384 + 1e-7;
         if (new[] { hit.X, hit.Y, hit.Z }.Any(v => !double.IsFinite(v) || v < -tolerance || v > 1 + tolerance))
         { __result = 0; return false; }
         var normal = face.Normali;

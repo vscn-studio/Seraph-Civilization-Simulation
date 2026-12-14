@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md)
 
-Seraph Civilization Simulation (`vsscsmod`), version **1.0.6**.
+Seraph Civilization Simulation (`vsscsmod`), version **1.0.7**.
 
 Supports Vintage Story 1.22.3–1.22.7. Install on both the client and server.
 
-Exit the game completely and restart after updating mods containing DLLs. Once 1.0.6 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
+Exit the game completely and restart after updating mods containing DLLs. Once 1.0.7 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
 
 If joining fails with a missing `vsscsmod.channel` or `VsscpLampItem`, check the game's `Mods` directory and the data directory's `Mods` and `ModsByServer` folders. Enable only the version matching the server. `vsscsmod.dll` registers `VsscpLampItem` as the compatibility name for `FuelLampItem`.
 
@@ -22,7 +22,7 @@ If joining fails with a missing `vsscsmod.channel` or `VsscpLampItem`, check the
 - Map display: global text and icon scaling, individual marker icon scaling, and hidden coordinates and other geographic details in map interfaces.
 - Player trading: offers, barter, and mixed payments. Trade history is stored only on the server.
 - Administration and compatibility: mod allowlists/blocklists, lore restrictions, interaction restrictions during sleep, third-party mod compatibility, and diagnostic logs.
-- QP pantographs: mode viewing and left-click shape copying from existing chiseled blocks are allowed regardless of claims or reinforcement; explicit QP copy locks still apply. Pasting, planing, rotation, conversion of ordinary blocks and undo still require build/reinforcement permission. Empty-block cleanup and selection-box refresh remain enabled. Pantographs resolve the voxel layer from the crosshair face with boundary-rounding correction. Plane mode affects the entire layer, material mode affects matching material in that layer, and island mode affects the connected matching-material region under the crosshair. Left-click removes; right-click adds outward from the hit face.
+- QP pantographs: mode viewing and left-click shape copying from existing chiseled blocks are allowed regardless of claims or reinforcement; explicit QP copy locks still apply. Pasting, planing, rotation, conversion of ordinary blocks and undo still require build/reinforcement permission. Empty-block cleanup and selection-box refresh remain enabled. Hand planers and mega pantographs resolve the voxel layer from the crosshair face with boundary-rounding correction. Plane mode affects the entire layer, material mode affects matching material in that layer, and island mode affects the connected matching-material region under the crosshair. Left-click removes; right-click adds outward from the hit face.
 
 ## Fuel and lighting
 

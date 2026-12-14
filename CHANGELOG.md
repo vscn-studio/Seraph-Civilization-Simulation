@@ -1,6 +1,14 @@
 # 更新日志 / Changelog
 
-本文记录 1.0.0 至 1.0.6 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 使用首次本地打包日期。
+本文记录 1.0.0 至 1.0.7 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.7 使用首次本地打包日期。
+
+## 1.0.7 — 2026-12-15
+
+**中文**
+- 统一 QP 手刨和高级缩放仪的体素边界判定，防止命中点略偏时刨错一层。
+
+**English**
+- Corrected voxel boundary rounding for QP hand planers and mega pantographs so small hit position errors no longer select the adjacent layer.
 
 ## 1.0.6 — 2026-12-14
 
@@ -83,12 +91,13 @@
 <details>
 <summary>版本时间记录 / Version timestamps</summary>
 
-1.0.0 至 1.0.5 的发布时间取自 [Vintage Story ModDB](https://mods.vintagestory.at/scsmod)，按 UTC 解读 [API](https://mods.vintagestory.at/api/mod/vsscsmod) 的 `created` 字段。1.0.6 记录首次本地打包时间。
+1.0.0 至 1.0.5 的发布时间取自 [Vintage Story ModDB](https://mods.vintagestory.at/scsmod)，按 UTC 解读 [API](https://mods.vintagestory.at/api/mod/vsscsmod) 的 `created` 字段。1.0.6 至 1.0.7 记录首次本地打包时间。
 
-For 1.0.0–1.0.5, the timestamps use the ModDB release field `created`, interpreted as UTC. The 1.0.6 entry records the first local build.
+For 1.0.0–1.0.5, the timestamps use the ModDB release field `created`, interpreted as UTC. Versions 1.0.6 and 1.0.7 record the first local build.
 
 | 版本 / Version | 北京时间 / UTC+8 | UTC | 记录 / Record |
 | --- | --- | --- | --- |
+| 1.0.7 | 2026-12-15 02:37:08 | 2026-12-14 18:37:08 | 首次本地打包 / First local build |
 | 1.0.6 | 2026-12-14 23:06:31 | 2026-12-14 15:06:31 | 首次本地打包 / First local build |
 | 1.0.5 | 2026-12-13 18:30:19 | 2026-12-13 10:30:19 | ModDB #70923 |
 | 1.0.4 | 2026-12-12 16:19:33 | 2026-12-12 08:19:33 | ModDB #70707 |
