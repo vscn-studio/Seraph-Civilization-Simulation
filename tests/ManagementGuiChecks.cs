@@ -21,6 +21,8 @@ internal static class ManagementGuiChecks
             check((menu.GetElement("entry-5")!=null)==administrator,"Only administrators may see the settings menu entry.");
             for(int i=0;i<count;i++)
             {
+                check(menu.GetElement("entry-"+i) is GuiElementToggleButton {Toggleable:false} button
+                    && button.icon.StartsWith("vsscsmod-menu-"), "Tab entries should be momentary native icon buttons.");
                 var b=menu.GetElement("entry-"+i).Bounds; var outer=menu.Bounds;
                 check(b.renderX>=outer.renderX && b.renderY>=outer.renderY && b.renderX+b.OuterWidth<=outer.renderX+outer.OuterWidth
                     && b.renderY+b.OuterHeight<=outer.renderY+outer.OuterHeight,"Core buttons must fit within the upward menu border at every GUI scale.");

@@ -70,6 +70,7 @@ public sealed partial class VscnClientModSystem : ModSystem
         channel.SetMessageHandler<TerritoryDiscoveryPacket>(packet => { if (ready && !string.IsNullOrWhiteSpace(packet.Name)) (territoryNameHud ??= new TerritoryNameHud(api)).Show(packet.Name); });
         channel.SetMessageHandler<MapEditResult>(packet => { mapDrawing?.Receive(packet); mapSettings?.Receive(packet); });
         channel.SetMessageHandler<TribeReinforcementPacket>(OnTribeReinforcement);
+        channel.SetMessageHandler<TaskHudPacket>(OnTasks);
         channel.SetMessageHandler<ServerAnnouncementPacket>(_ => { });
         channel.SetMessageHandler<AdminSettingsPacket>(packet =>
         {
@@ -94,6 +95,7 @@ public sealed partial class VscnClientModSystem : ModSystem
         if (capi!.ModLoader.IsModEnabled("immersivemaps")) groundAtlas ??= new(capi);
         economyCatalog ??= new(capi!); economyCatalog.Start();
         ready = true;
+        if (pendingTasks != null) OnTasks(pendingTasks);
         coreHud ??= new CivilizationCoreHud(capi!, OpenCivilizationPage); coreHud.Show();
         territoryRenderer ??= new TerritoryRenderer(capi!);
         if (request != null) SendReport(request);
@@ -126,7 +128,11 @@ public sealed partial class VscnClientModSystem : ModSystem
         claimant = SleepInteractionGuard.Claimant;
         return EnumWorldAccessResponse.DeniedByMod;
     }
-    private void OnLeaveWorld() { territoryNameHud?.Dispose(); territoryNameHud = null; mapDrawing?.Dispose(); mapDrawing = null; mapSettings?.Dispose(); mapSettings = null; coreMenuKey.Cancel(); coreHud?.Dispose(); coreHud = null; rosterHud?.Dispose(); rosterHud = null; rosterRequestedAt = 0; adminSettings?.Dispose(); adminSettings = null; groundAtlas?.Dispose(); groundAtlas = null; LeaveGuidance(); ready = false; pendingLoginNotice = null; generation++; request = null; foreach (var window in windows.Values) window.Dispose(); windows.Clear(); dialog = null; lastCivilizationSnapshot=null; tradeDialog?.Dispose(); tradeDialog = null; economyCatalog?.Dispose(); economyCatalog = null; territoryRenderer?.Dispose(); territoryRenderer = null; AnnouncementImages.Clear(); }
+    private void OnLeaveWorld()
+    {
+        taskHud?.Dispose(); taskHud = null; pendingTasks = null;
+        territoryNameHud?.Dispose(); territoryNameHud = null; mapDrawing?.Dispose(); mapDrawing = null; mapSettings?.Dispose(); mapSettings = null; coreMenuKey.Cancel(); coreHud?.Dispose(); coreHud = null; rosterHud?.Dispose(); rosterHud = null; rosterRequestedAt = 0; adminSettings?.Dispose(); adminSettings = null; groundAtlas?.Dispose(); groundAtlas = null; LeaveGuidance(); ready = false; pendingLoginNotice = null; generation++; request = null; foreach (var window in windows.Values) window.Dispose(); windows.Clear(); dialog = null; lastCivilizationSnapshot=null; tradeDialog?.Dispose(); tradeDialog = null; economyCatalog?.Dispose(); economyCatalog = null; territoryRenderer?.Dispose(); territoryRenderer = null; AnnouncementImages.Clear();
+    }
 
     private void OnRequest(ModReportRequest packet)
     {

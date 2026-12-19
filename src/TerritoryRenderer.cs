@@ -1,3 +1,4 @@
+using System.Numerics;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
@@ -9,7 +10,8 @@ public sealed class TerritoryRenderer : IRenderer, IDisposable
     private const int BoundaryHeight = 10;
     private const int BoundaryMaxSegments = 512;
     private const int BoundaryTargetSegmentLength = 6;
-    private const int BoundarySupportSpacing = 24;
+    private const float CornerInset = .4f;
+    private const int CornerSteps = 5;
     private readonly ICoreClientAPI api;
     private readonly LoadedTexture home;
     private readonly LoadedTexture campfire;
@@ -114,7 +116,7 @@ public sealed class TerritoryRenderer : IRenderer, IDisposable
         if (visible.Count == 0) return;
 
         var previous = render.CurrentActiveShader;
-        var shader = render.GetEngineShader(EnumShaderProgram.Autocamera);
+        var shader = render.GetEngineShader(EnumShaderProgram.Blockhighlights);
         bool previousStopped = false;
         bool shaderStarted = false;
         bool rootMatrixPushed = false;
@@ -127,8 +129,9 @@ public sealed class TerritoryRenderer : IRenderer, IDisposable
             }
             shader.Use();
             shaderStarted = true;
-            render.LineWidth = 2f;
-            render.BindTexture2d(0);
+            // The native highlight shader writes to the OIT buffers. Draw each side
+            // once, including when the player is standing inside the territory.
+            render.GlDisableCullFace();
             render.GlPushMatrix();
             rootMatrixPushed = true;
             render.GlLoadMatrix(render.CameraMatrixOrigin);
@@ -144,12 +147,12 @@ public sealed class TerritoryRenderer : IRenderer, IDisposable
                 }
                 else
                 {
-                var key = (Radius: Math.Clamp(boundary.Radius, 1, 1000), IsOwn: isOwn);
-                if (!boundaryMeshes.TryGetValue(key, out mesh!))
-                {
-                    mesh = render.UploadMesh(BuildBoundaryMeshData(key.Radius, key.IsOwn));
-                    boundaryMeshes.Add(key, mesh);
-                }
+                    var key = (Radius: Math.Clamp(boundary.Radius, 1, 1000), IsOwn: isOwn);
+                    if (!boundaryMeshes.TryGetValue(key, out mesh!))
+                    {
+                        mesh = render.UploadMesh(BuildBoundaryMeshData(key.Radius, key.IsOwn));
+                        boundaryMeshes.Add(key, mesh);
+                    }
                 }
                 render.GlPushMatrix();
                 try
@@ -175,7 +178,11 @@ public sealed class TerritoryRenderer : IRenderer, IDisposable
             {
                 try
                 {
-                    if (shaderStarted) shader.Stop();
+                    if (shaderStarted)
+                    {
+                        render.GlEnableCullFace();
+                        shader.Stop();
+                    }
                 }
                 finally
                 {
@@ -185,35 +192,60 @@ public sealed class TerritoryRenderer : IRenderer, IDisposable
         }
     }
 
+    private static MeshData SurfaceMesh(int vertices, int indices)
+    {
+        var mesh = new MeshData(vertices, indices, withUv: false, withFlags: false);
+        mesh.SetMode(EnumDrawMode.Triangles);
+        return mesh;
+    }
+
+    private static int BoundaryColor(bool own, bool pending, int alpha) =>
+        pending ? ColorUtil.ColorFromRgba(255, 176, 48, alpha)
+        : own ? ColorUtil.ColorFromRgba(55, 220, 85, alpha) : ColorUtil.ColorFromRgba(235, 70, 70, alpha);
+
+    // Each row shares its vertices with the bands above and below it. A narrow
+    // bright rim at ground level stays visible even when the top is far overhead.
+    private static void AddWall(MeshData mesh, Vector2 a, Vector2 b, float bottom, float surface, float top,
+        bool own, bool pending = false)
+    {
+        if (a == b || top <= bottom) return;
+        int face = BoundaryColor(own, pending, 36);
+        int rim = BoundaryColor(own, pending, 180);
+        int start = mesh.VerticesCount;
+        void Row(float y, int color)
+        {
+            int i = mesh.VerticesCount;
+            mesh.AddVertexSkipTex(a.X, y, a.Y, color);
+            mesh.AddVertexSkipTex(b.X, y, b.Y, color);
+            if (i > start) mesh.AddIndices(false, i - 2, i - 1, i + 1, i - 2, i + 1, i);
+        }
+
+        const float fade = .15f;
+        Row(bottom, rim);
+        Row(bottom + fade, face);
+        if (surface > bottom + fade && surface + 2 * fade < top - fade)
+        {
+            Row(surface, face);
+            Row(surface + fade, rim);
+            Row(surface + 2 * fade, face);
+        }
+        Row(top - fade, face);
+        Row(top, rim);
+    }
+
     internal static MeshData BuildBoundaryMeshData(int radius, bool isOwn)
     {
         radius = Math.Clamp(radius, 1, 1000);
         int segments = GetBoundarySegmentCount(radius);
-        double segmentLength = Math.PI * 2 * radius / segments;
-        int supportEvery = Math.Max(1, (int)Math.Round(BoundarySupportSpacing / segmentLength));
-        int color = isOwn ? ColorUtil.ToRgba(180, 55, 220, 85) : ColorUtil.ToRgba(180, 235, 70, 70);
-        var mesh = new MeshData(segments * 6, segments * 6, withNormals: false, withUv: false);
-        mesh.SetMode(EnumDrawMode.Lines);
-        int vertexIndex = 0;
-        void AddLine(float x1, float y1, float z1, float x2, float y2, float z2)
+        var mesh = SurfaceMesh(segments * 8, segments * 18);
+        var previous = new Vector2(radius, 0);
+        for (int i = 1; i <= segments; i++)
         {
-            mesh.AddVertexSkipTex(x1, y1, z1, color);
-            mesh.AddIndex(vertexIndex++);
-            mesh.AddVertexSkipTex(x2, y2, z2, color);
-            mesh.AddIndex(vertexIndex++);
-        }
-
-        for (int i = 0; i < segments; i++)
-        {
-            double angle = Math.PI * 2 * i / segments;
-            double nextAngle = Math.PI * 2 * (i + 1) / segments;
-            float x1 = (float)(Math.Cos(angle) * radius);
-            float z1 = (float)(Math.Sin(angle) * radius);
-            float x2 = (float)(Math.Cos(nextAngle) * radius);
-            float z2 = (float)(Math.Sin(nextAngle) * radius);
-            AddLine(x1, 0, z1, x2, 0, z2);
-            AddLine(x1, BoundaryHeight, z1, x2, BoundaryHeight, z2);
-            if (i % supportEvery == 0) AddLine(x1, 0, z1, x1, BoundaryHeight, z1);
+            double angle = Math.Tau * i / segments;
+            var next = i == segments ? new Vector2(radius, 0)
+                : new Vector2((float)(Math.Cos(angle) * radius), (float)(Math.Sin(angle) * radius));
+            AddWall(mesh, previous, next, 0, 0, BoundaryHeight, isOwn);
+            previous = next;
         }
         return mesh;
     }
@@ -222,12 +254,8 @@ public sealed class TerritoryRenderer : IRenderer, IDisposable
     {
         if (boundary.Edges.Count > 0) return BuildPopulationMeshData(boundary, own);
         var cells = TerritoryGeometry.Decode(boundary.Cells).ToHashSet();
-        var edges = new HashSet<(TerritoryCell A, TerritoryCell B)>();
-        void Edge(TerritoryCell a, TerritoryCell b)
-        {
-            if (a.X > b.X || a.X == b.X && (a.Y > b.Y || a.Y == b.Y && a.Z > b.Z)) (a, b) = (b, a);
-            edges.Add((a, b));
-        }
+        var mesh = SurfaceMesh(cells.Count * 4, cells.Count * 6);
+        int color = BoundaryColor(own, false, 36);
         foreach (var p in cells)
         foreach (var f in BlockFacing.ALLFACES)
         {
@@ -240,35 +268,59 @@ public sealed class TerritoryRenderer : IRenderer, IDisposable
             { int y = p.Y + Math.Max(0, f.Normali.Y); corners = [new(p.X,y,p.Z), new(p.X+1,y,p.Z), new(p.X+1,y,p.Z+1), new(p.X,y,p.Z+1)]; }
             else
             { int z = p.Z + Math.Max(0, f.Normali.Z); corners = [new(p.X,p.Y,z), new(p.X+1,p.Y,z), new(p.X+1,p.Y+1,z), new(p.X,p.Y+1,z)]; }
-            for (int i = 0; i < 4; i++) Edge(corners[i], corners[(i + 1) % 4]);
-        }
-        var mesh = new MeshData(edges.Count * 2, edges.Count * 2, withNormals: false, withUv: false);
-        mesh.SetMode(EnumDrawMode.Lines); int index = 0;
-        int color = own ? ColorUtil.ToRgba(130, 55, 220, 85) : ColorUtil.ToRgba(130, 235, 70, 70);
-        foreach (var (a,b) in edges)
-        {
-            mesh.AddVertexSkipTex(a.X - boundary.X, a.Y - boundary.Y, a.Z - boundary.Z, color); mesh.AddIndex(index++);
-            mesh.AddVertexSkipTex(b.X - boundary.X, b.Y - boundary.Y, b.Z - boundary.Z, color); mesh.AddIndex(index++);
+            int first = mesh.VerticesCount;
+            foreach (var corner in corners)
+                mesh.AddVertexSkipTex(corner.X - boundary.X, corner.Y - boundary.Y, corner.Z - boundary.Z, color);
+            mesh.AddQuadIndices(first);
         }
         return mesh;
     }
 
     internal static MeshData BuildPopulationMeshData(TribeBoundaryView boundary, bool own)
     {
-        var mesh = new MeshData(boundary.Edges.Count * 8, boundary.Edges.Count * 8, withNormals: false, withUv: false);
-        mesh.SetMode(EnumDrawMode.Lines); int index = 0;
+        // Drawn footprints send directed edges in cell order, not perimeter order.
+        // Leave open ends and diagonally touching contours at their exact grid point.
+        var starts = new Dictionary<(int X, int Z), TerritoryBoundaryEdge?>();
+        foreach (var edge in boundary.Edges)
+            if (!starts.TryAdd((edge.X1, edge.Z1), edge)) starts[(edge.X1, edge.Z1)] = null;
+
+        Vector2 Local(int x, int z) => new(x - boundary.X, z - boundary.Z);
+        var corners = new Dictionary<(int X, int Z), (Vector2 Entry, Vector2 Exit)>();
         foreach (var edge in boundary.Edges)
         {
-            int color = edge.PendingShrink ? ColorUtil.ToRgba(200, 255, 176, 48)
-                : own ? ColorUtil.ToRgba(180, 55, 220, 85) : ColorUtil.ToRgba(180, 235, 70, 70);
-            void Line(int x1, int y1, int z1, int x2, int y2, int z2)
+            var end = (edge.X2, edge.Z2);
+            if (starts.GetValueOrDefault(end) is not { } next || edge.BelowY != next.BelowY
+                || edge.AboveY != next.AboveY || edge.SurfaceY != next.SurfaceY || edge.PendingShrink != next.PendingShrink) continue;
+            var point = Local(edge.X2, edge.Z2);
+            var incoming = point - Local(edge.X1, edge.Z1);
+            var outgoing = Local(next.X2, next.Z2) - point;
+            if (incoming == Vector2.Zero || outgoing == Vector2.Zero || Vector2.Dot(incoming, outgoing) != 0) continue;
+            corners[end] = (point - Vector2.Normalize(incoming) * CornerInset, point + Vector2.Normalize(outgoing) * CornerInset);
+        }
+
+        int segments = boundary.Edges.Count + corners.Count * CornerSteps;
+        var mesh = SurfaceMesh(segments * 14, segments * 36);
+        foreach (var edge in boundary.Edges)
+        {
+            void Wall(Vector2 a, Vector2 b) => AddWall(mesh, a, b, edge.BelowY - boundary.Y,
+                edge.SurfaceY - boundary.Y, edge.AboveY - boundary.Y, own, edge.PendingShrink);
+
+            var start = corners.TryGetValue((edge.X1, edge.Z1), out var from) ? from.Exit : Local(edge.X1, edge.Z1);
+            var end = Local(edge.X2, edge.Z2);
+            if (!corners.TryGetValue((edge.X2, edge.Z2), out var turn))
             {
-                mesh.AddVertexSkipTex(x1 - boundary.X, y1 - boundary.Y, z1 - boundary.Z, color); mesh.AddIndex(index++);
-                mesh.AddVertexSkipTex(x2 - boundary.X, y2 - boundary.Y, z2 - boundary.Z, color); mesh.AddIndex(index++);
+                Wall(start, end);
+                continue;
             }
-            foreach (int y in new[] { edge.BelowY, edge.SurfaceY, edge.AboveY }) Line(edge.X1, y, edge.Z1, edge.X2, y, edge.Z2);
-            if (boundary.RegionId.EndsWith(":fixed", StringComparison.Ordinal) || (edge.X1 & 3) == 0 && (edge.Z1 & 3) == 0)
-                Line(edge.X1, edge.BelowY, edge.Z1, edge.X1, edge.AboveY, edge.Z1);
+            Wall(start, turn.Entry);
+            var previous = turn.Entry;
+            for (int i = 1; i <= CornerSteps; i++)
+            {
+                float t = (float)i / CornerSteps;
+                var point = Vector2.Lerp(Vector2.Lerp(turn.Entry, end, t), Vector2.Lerp(end, turn.Exit, t), t);
+                Wall(previous, point);
+                previous = point;
+            }
         }
         return mesh;
     }

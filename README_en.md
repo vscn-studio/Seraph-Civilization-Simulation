@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md)
 
-Seraph Civilization Simulation (`vsscsmod`), version **1.0.7**.
+Seraph Civilization Simulation (`vsscsmod`), version **1.0.8**.
 
 Supports Vintage Story 1.22.3–1.22.7. Install on both the client and server.
 
-Exit the game completely and restart after updating mods containing DLLs. Once 1.0.7 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
+Exit the game completely and restart after updating mods containing DLLs. Once 1.0.8 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
 
 If joining fails with a missing `vsscsmod.channel` or `VsscpLampItem`, check the game's `Mods` directory and the data directory's `Mods` and `ModsByServer` folders. Enable only the version matching the server. `vsscsmod.dll` registers `VsscpLampItem` as the compatibility name for `FuelLampItem`.
 
@@ -35,12 +35,38 @@ With Candela installed, wooden lanterns, porcelain oil lamps, ship lanterns, ill
 | Action | Function |
 | --- | --- |
 | Tap Tab | Open or close the Civilization Core menu |
+| Tribe → Details → Show territory | Toggle translucent borders. The setting survives closing the menu and resets on leaving the tribe or world. |
 | Hold Tab | Show yourself and online tribe members; release to hide |
 | Ctrl+Tab | Show chat history |
 | Aim at a player with an offer within 5 blocks, then press Ctrl+T | Open the trade window |
 | Map window → Draw Region | Hold a charcoal pencil in the offhand and draw a closed region with the left mouse button |
 | Map window → Settings | Adjust map text and marker icon scaling |
 | Civilization Core → Administrator Settings | View, save, reload, reset, or refresh configuration; administrators only |
+
+## Task HUD
+
+The task panel sits below HUD Clock and its storm warning. If there is too little room below, it moves to the right and uses icons and progress alone in narrow spaces. Moving or closing the clock frees the top-left corner. The client checks placement periodically only while tasks are visible and reuses the existing UI when only its position changes.
+
+Live harvest tasks are enabled by default. While a tribe member is online, the server checks loaded farmland in the territory about once a second. Ripe crops, including those already mature at login, automatically appear in the top-left HUD for all online members. Each row shows the produce model, task name and shared progress. Unloaded chunks retain their last known counts until they load again.
+
+Each crop has its own count. Eight ripe carrots show `0/8`. If a teammate harvests three, progress changes to `3/8`. Two more ripening bring it to `3/10`. Each mature plant harvested in survival counts once, including each plant in a scythe sweep. Wild crops, immature plants and blocked attempts do not count. Crop loss and creative removal only reduce the number left to harvest. The row disappears when the field is clear and starts at zero the next time the crop ripens.
+
+Set `Territory.HarvestTasksEnabled` to `false` on the server to disable live harvest tasks. A legacy `HarvestTaskTarget` of zero keeps them disabled. All other legacy values enable the live count.
+
+### Integration for other mods
+
+Reference `vsscsmod.dll` and import `SeraphCivilizationSimulation`. Use the server main thread. The calls below represent separate events. Providers save their own progress and register it again on player login.
+
+```csharp
+ITaskHud hud = sapi.ModLoader.GetModSystem<VscnCivilizationModSystem>().Tasks;
+hud.RegisterTask(player, "mybuild:firewood", "Gather firewood", "game:firewood", target: 32, progress: 0);
+hud.UpdateTask(player, "mybuild:firewood", 12);
+hud.CompleteTask(player, "mybuild:firewood");
+// On cancellation
+hud.RemoveTask(player, "mybuild:firewood");
+```
+
+Use a unique mod-prefixed ID per player and an item or block asset code. The prefix `vsscsmod:harvest/` is reserved. Updates set absolute progress. Reaching the target completes the task. Methods return whether the display state changed. The HUD shows up to six recently updated rows, adjusts to smaller screens and hides when empty.
 
 ## Commands
 

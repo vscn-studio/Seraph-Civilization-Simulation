@@ -32,6 +32,7 @@ internal static class AdminSettingText
         ReincarnationOutsideRange|转生外移范围|转生出生点离领地边界的额外距离，单位格。
         AllowSoloCreation|允许单人创建|允许玩家独自成立部落，已获单人资格的部落保持该资格。
         BoundaryDisplayEnabled|显示领地边界|允许客户端显示部落领地边界。
+        HarvestTasksEnabled|领地实时农务任务|耕地作物成熟时自动显示收割任务。部落成员共享进度，收完后隐藏。
         ReinforcementPerLivingMember|每人加固强度|每名存活成员提供的建筑加固强度。
         ReinforcementMaximum|加固强度上限|部落建筑加固可达到的最高强度。
         ReinforcementRecoveryPerMemberPerMinute|每人每分钟恢复|每名存活成员每分钟恢复的加固强度。

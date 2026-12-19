@@ -7,6 +7,13 @@ public sealed partial class VscnClusterWindow
 {
     private string selectedMember="";
     private bool territoryPreview;
+    private void SetTerritoryPreview(bool visible)
+    {
+        territoryPreview = visible;
+        dirty = true;
+        Action(visible ? "territory-preview" : "territory-clear-preview");
+    }
+
     private ElementBounds? footerViewport, footerContent;
     private double footerOffset, footerMaximum;
     private bool ScrollTribeFooter(MouseWheelEventArgs args)
@@ -91,7 +98,9 @@ public sealed partial class VscnClusterWindow
         }
         list.Finish();
         if (snapshot.MyTribeId==null) return;
-        string status=$"{snapshot.TerritoryMemberCount} 人 · 固定范围 16×16 格（256 格）\n中心向下 10 格 · 向上无限 · 不随人数变化";
+        string status = view.fixedWidth < 320
+            ? $"{snapshot.TerritoryMemberCount} 人 · 固定 16×16 格\n向下 10 格 · 向上无限"
+            : $"{snapshot.TerritoryMemberCount} 人 · 固定范围 16×16 格（256 格）\n中心向下 10 格 · 向上无限 · 不随人数变化";
         composer.AddStaticText(status,CairoFont.WhiteDetailText(),ElementBounds.Fixed(view.fixedX,view.fixedY+view.fixedHeight-100,view.fixedWidth,58),"territory-status");
         List<(string Key,string Text,Action Click,bool Enabled)> actions=[];
         void Add(string key,string text,Action click,bool enabled=true)=>actions.Add((key,text,click,enabled));
@@ -104,7 +113,8 @@ public sealed partial class VscnClusterWindow
         if (CanManage(TribePermission.Invite)) Add("invite-nearby",L("invite-nearby"),()=>Action("invite"));
         if (CanManage(TribePermission.MoveCenter)) Add("move-center","迁移部落中心",()=>Action("move-center"));
         Add("leave",L("leave"),()=> {pendingTribeAction="leave";pendingTribeTarget="";dirty=true;});
-        Add("territory-view","查看领地",()=> {territoryPreview=!territoryPreview; Action(territoryPreview?"territory-preview":"territory-clear-preview");});
+        Add("territory-view", L(territoryPreview ? "territory-view-on" : "territory-view-off"),
+            () => SetTerritoryPreview(!territoryPreview), snapshot.BoundaryDisplayEnabled);
         var selected=snapshot.Members.FirstOrDefault(m=>m.Uid==selectedMember);
         if (selected!=null)
         {
@@ -125,8 +135,17 @@ public sealed partial class VscnClusterWindow
         for(int i=0;i<actions.Count;i++)
         {
             var action=actions[i];
+            var bounds=ElementBounds.Fixed(left,0,widths[i],30);
             var button=new GuiElementTextButton(capi,action.Text,fontButton,fontButton.Clone().WithColor(GuiStyle.ActiveButtonTextColor),
-                ()=> {if(action.Enabled)action.Click();return true;},ElementBounds.Fixed(left,0,widths[i],30),EnumButtonStyle.Small) {Enabled=action.Enabled};
+                () =>
+                {
+                    if (!action.Enabled) return true;
+                    // A partially visible toggle can be clicked before its state has scrolled into view.
+                    if (action.Key == "territory-view")
+                        footerOffset = Math.Clamp(footerOffset, bounds.fixedX - Math.Max(0, footerViewport.fixedWidth - bounds.fixedWidth), bounds.fixedX);
+                    action.Click();
+                    return true;
+                }, bounds, EnumButtonStyle.Small) {Enabled=action.Enabled};
             container.Add(button);left+=widths[i]+6;
         }
         composer.EndClip();

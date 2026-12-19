@@ -52,7 +52,6 @@ public sealed partial class VscnClusterWindow : GuiDialog
     {
         (SingleComposer?.GetElement("economy-content") as EconomyGuiContainer)?.ClearHover();
         if (page == EconomyPage) EconomyAction(new() { Action = "close" });
-        if (page == TribePage && tribePage == 0) { Action("territory-clear-preview"); territoryPreview = false; }
         Action("close");
         renameEditing = false;
         pointerPressed = pickerPointerPressed = titleBarMenuOpen = false;
@@ -67,6 +66,8 @@ public sealed partial class VscnClusterWindow : GuiDialog
     {
         if (disposed) return;
 
+        if (territoryPreview && (!value.BoundaryDisplayEnabled || snapshot.MyTribeId != value.MyTribeId))
+            SetTerritoryPreview(false);
         string membership = Newtonsoft.Json.JsonConvert.SerializeObject((value.MyTribeId, value.IsLeader, value.Members));
         bool economyMembersChanged = membership != civilizationMembershipFingerprint;
         civilizationMembershipFingerprint = membership;

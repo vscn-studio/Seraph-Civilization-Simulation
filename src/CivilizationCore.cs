@@ -126,30 +126,45 @@ internal sealed class CivilizationCoreHud(ICoreClientAPI api, Action<int> open) 
     }
     private void HideMenu()
     { menuOpen=false; KeyboardMenuOpen=false; hoverAt=leaveAt=0; Menu?.Dispose(); Composers.Remove("core-menu"); }
+
+    private string MenuIcon(string name)
+    {
+        var icons = capi.Gui.Icons;
+        string key = "vsscsmod-menu-" + name;
+        if (icons.CustomIcons.ContainsKey(key)) return key;
+        var draw = icons.SvgIconSource(new AssetLocation("vsscsmod", $"textures/icons/tabler/{name}.svg"));
+        icons.CustomIcons[key] = (ctx, x, y, w, h, color) =>
+        {
+            // Use the native button tint and keep the icon inside the bevel.
+            int inset = (int)Math.Round(Math.Min(w, h) * .07);
+            draw(ctx, x - inset, y - inset, w + 2 * inset, h + 2 * inset, color);
+        };
+        return key;
+    }
+
     private void ShowMenu()
     {
         if (menuOpen || SingleComposer==null) return;
         menuOpen=true;
         var anchor=SingleComposer.GetElement("core").Bounds;
-        double scale=Math.Max(.25,RuntimeEnv.GUIScale), width=56;
+        double scale=Math.Max(.25,RuntimeEnv.GUIScale);
         bool admin=capi.World.Player.HasPrivilege(Privilege.controlserver);
         int count=admin?6:5;
-        double height=Math.Min(16+count*44,Math.Max(40,anchor.renderY/scale-8)), row=(height-16)/count;
-        double left=Math.Clamp(anchor.renderX/scale,4,Math.Max(4,capi.Render.FrameWidth/scale-width-4));
+        double row=Math.Clamp((anchor.renderY/scale-18)/count,22,38);
+        double size=row-6, width=size+16, height=10+count*row;
+        double left=Math.Clamp((anchor.renderX+anchor.OuterWidth/2)/scale-width/2,4,Math.Max(4,capi.Render.FrameWidth/scale-width-4));
         double top=Math.Max(4,anchor.renderY/scale-height-4);
         var composer=capi.Gui.CreateCompo("vsscs-core-menu",ElementBounds.Fixed(left,top,width,height))
             // A menu has no title bar; the default skips painting the top title-bar height.
-            .AddShadedDialogBG(ElementBounds.Fill,withTitleBar: false,alpha: .96f);
+            .AddShadedDialogBG(ElementBounds.Fill,withTitleBar: false);
         string[] labels=["公告","教程","部落","交易","营养手册","管理员设置"], icons=["speakerphone","book","users-group","arrows-exchange","meat","settings"];
         for (int i=0;i<count;i++)
         {
             int selected=i;
-            var buttonBounds=ElementBounds.Fixed(8,8+i*row,width-16,row-6);
-            composer.AddInteractiveElement(new GuiElementFixedButton(capi,"",() => { HideMenu(); open(selected); },buttonBounds),"entry-"+i);
+            var buttonBounds=ElementBounds.Fixed(8,8+i*row,size,size);
+            composer.AddIconButton(MenuIcon(icons[i]), _ => { HideMenu(); open(selected); },buttonBounds,"entry-"+i);
             composer.AddHoverText(labels[i],CairoFont.WhiteSmallText(),180,buttonBounds.FlatCopy(),"entry-hint-"+i);
-            string svg=capi.Assets.Get(new AssetLocation("vsscsmod:textures/icons/tabler/"+icons[i]+".svg")).ToText();
-            double icon=Math.Min(24,row-12);
-            composer.AddStaticCustomDraw(ElementBounds.Fixed((width-icon)/2,8+i*row+(row-6-icon)/2,icon,icon),(ctx,surface,b) => RosterSvg.Draw(capi,svg,ctx,surface,b));
+            composer.GetHoverText("entry-hint-"+i).SetAutoWidth(true);
         }
         Composers["core-menu"]=composer.Compose();
         composer.Tabbable=false;

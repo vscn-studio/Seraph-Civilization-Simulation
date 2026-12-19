@@ -63,6 +63,11 @@ public sealed class TerritoryConfig
     [JsonIgnore] public BuildingTerritoryConfig Buildings { get; set; } = new();
     [JsonIgnore] public RectangularTerritoryConfig Rectangles { get; set; } = new();
     public bool BoundaryDisplayEnabled { get; set; } = true;
+    private bool? harvestTasksEnabled;
+    public bool HarvestTasksEnabled { get => harvestTasksEnabled ?? true; set => harvestTasksEnabled = value; }
+    // Import the previous opt-out without carrying a fixed quota into live tasks.
+    [JsonProperty("HarvestTaskTarget")]
+    private int LegacyHarvestTarget { set => harvestTasksEnabled ??= value != 0; }
     public int ReinforcementPerLivingMember { get; set; } = 10;
     public int ReinforcementMaximum { get; set; } = 200;
     public double ReinforcementRecoveryPerMemberPerMinute { get; set; } = 0.2;

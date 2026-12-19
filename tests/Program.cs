@@ -18,6 +18,8 @@ LampRegistrationChecks.Run(Check);
 if (args.Contains("--lampfuel-only")) return;
 ConfigMigrationChecks.Run(Check);
 MapDrawingFacesChecks.Run(Check);
+TaskHudChecks.Run(Check);
+if (args.Contains("--tasks-only")) { Console.WriteLine($"PASS: {checks} checks including task providers and harvesting."); return; }
 if (args.Contains("--management-only"))
 {
     CivilizationManagementChecks.Run(Check);
@@ -778,7 +780,7 @@ foreach (string file in new[] { "en.json", "zh-cn.json" })
 }
 StatusCopyChecks.Run(Check);
 var modInfo = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText("modinfo.json"));
-Check((string?)modInfo["modid"] == "vsscsmod" && (string?)modInfo["version"] == "1.0.7", "Package identity must match the standalone mod.");
+Check((string?)modInfo["modid"] == "vsscsmod" && (string?)modInfo["version"] == "1.0.8", "Package identity must match the standalone mod.");
 foreach (string domain in new[] { "vsscsmod", "vscncivilizationsimulation" })
     foreach (string file in new[] { "blocktypes/groundmaps.json", "shapes/block/groundmaps.json" })
         Check(File.Exists(Path.Combine("assets", domain, file)), $"Missing ground map compatibility resource: {domain}/{file}");

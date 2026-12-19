@@ -67,7 +67,8 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
             .RegisterMessageType<EconomyRequest>().RegisterMessageType<EconomySnapshot>().RegisterMessageType<EconomyTradeView>()
             .RegisterMessageType<EconomyCatalogPacket>()
             .RegisterMessageType<ServerAnnouncementPacket>().RegisterMessageType<TribeRosterPacket>()
-            .RegisterMessageType<AdminSettingsRequest>().RegisterMessageType<AdminSettingsPacket>().RegisterMessageType<TerritoryDiscoveryPacket>();
+            .RegisterMessageType<AdminSettingsRequest>().RegisterMessageType<AdminSettingsPacket>().RegisterMessageType<TerritoryDiscoveryPacket>()
+            .RegisterMessageType<TaskHudPacket>();
         if (api.ModLoader.IsModEnabled("coinage")) coinageEconomy = new CoinageEconomyCompatibility(api);
         if (api.ModLoader.IsModEnabled("immersivemaps"))
         {
@@ -142,6 +143,7 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         InstallSleepInteractionRestrictions();
         InstallRespawnIntegration();
         StartGuidance();
+        StartTaskHud();
     }
 
     private void InstallRespawnIntegration()
@@ -472,6 +474,7 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         WatchEconomyInventory(player); economyCatalogReaders[player.PlayerUID] = 0; InvalidateEconomyViews();
         SyncSleepInteractionSetting(player);
         readyPlayers.Add(player.PlayerUID);
+        nextHarvestScan = 0;
         NotifyPendingAuthorizations(player);
         AttachBehavior(player.Entity);
         if (config.ModPolicy.Enabled)
@@ -509,6 +512,7 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         ReturnLegacyMaps(player);
         DisconnectEconomy(player.PlayerUID);
         readyPlayers.Remove(player.PlayerUID);
+        taskBoards.Remove(player.PlayerUID);
         verifiedPlayers.Remove(player.PlayerUID);
         pendingReports.Remove(player.PlayerUID);
         RemovePendingTribeActions(player.PlayerUID);
@@ -672,6 +676,8 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
 
     public override void Dispose()
     {
+        if (taskListener != 0) sapi?.Event.UnregisterGameTickListener(taskListener);
+        taskBoards.Clear();
         if (successionListener != 0) sapi?.Event.UnregisterGameTickListener(successionListener);
         activityTicks.Clear();
         StopBuildingTerritories();

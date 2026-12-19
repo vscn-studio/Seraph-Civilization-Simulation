@@ -15,6 +15,18 @@ using Path = System.IO.Path;
 // Opt-in Windows smoke check: compose real game controls with Cairo, replacing only GPU uploads and client services.
 internal static class NativeGuiChecks
 {
+    private sealed class ClockPanel(ICoreClientAPI api, string key) : HudElement(api)
+    {
+        public override string ToggleKeyCombinationCode => key;
+        public void Show(double x, double y, double height)
+        {
+            ClearComposers();
+            SingleComposer = capi.Gui.CreateCompo(key, ElementBounds.Fixed(EnumDialogArea.LeftTop, x, y, 330, height))
+                .AddGameOverlay(ElementBounds.Fill, GuiStyle.DialogLightBgColor).Compose(false);
+            if (!IsOpened()) TryOpen(false);
+        }
+    }
+
     private sealed class CharacterStartupDialog(ICoreClientAPI api)
         : Vintagestory.GameContent.GuiDialogCreateCharacter(api, null!)
     {
@@ -110,6 +122,7 @@ internal static class NativeGuiChecks
             check(AnnouncementImages.Decode(File.ReadAllBytes(file)) == null, "Image dimensions must be checked before allocating decoded pixels.");
         }
         var translations = JsonConvert.DeserializeObject<Dictionary<string, string>>(File.ReadAllText("assets/vsscsmod/lang/zh-cn.json"))!;
+        translations["game:item-vegetable-carrot"] = "胡萝卜";
         var oldLanguage = Lang.AvailableLanguages["en"];
         string oldLocale = Lang.CurrentLocale;
         Lang.ChangeLanguage("en");
@@ -129,6 +142,7 @@ internal static class NativeGuiChecks
         ICoreClientAPI? api = null;
         IconUtil? icons = null;
         var dialogs = new List<GuiDialog>();
+        int openedGuiReads = 0;
         var composers = new Dictionary<string, GuiComposer>();
         var composerManager = Proxy.Make<IGuiComposerManager>((m, a) => m.Name == "get_Composers" ? composers : null);
         var logger = Proxy.Make<ILogger>((m, a) => { if (m.Name == "Error") errors.Add(string.Join(" ", a ?? [])); return null; });
@@ -266,7 +280,7 @@ internal static class NativeGuiChecks
                     screen.CalcWorldBounds(); return screen;
                 case "get_LoadedGuis": return dialogs;
                 case "OpenLink": openedLinks.Add((string)a![0]!); return null;
-                case "get_OpenedGuis": return dialogs.Where(d=>d.IsOpened()).ToList();
+                case "get_OpenedGuis": openedGuiReads++; return dialogs.Where(d=>d.IsOpened()).ToList();
                 case "RegisterDialog": dialogs.AddRange((GuiDialog[])a![0]!); return null;
                 case "CreateCompo":
                     var bounds = (ElementBounds)a![1]!;
@@ -301,7 +315,12 @@ internal static class NativeGuiChecks
                     if (surface.Width > 200 && surface.Height > 80)
                         surface.WriteToPng(Path.Combine(output, $"{scenario}-{surface.Width}x{surface.Height}.png"));
                     return null;
-                case "DrawSvg": throw new InvalidOperationException("The tribe GUI must not load old SVG icons.");
+                case "DrawSvg":
+                    if (a![0] is not IAsset svg || !svg.Location.ToString().StartsWith("vsscsmod:textures/icons/tabler/"))
+                        throw new InvalidOperationException("Unexpected menu icon.");
+                    svgLoader ??= new Vintagestory.Client.NoObf.SvgLoader(api!);
+                    svgLoader.DrawSvg(svg, (ImageSurface)a[1]!, (int)a[2]!, (int)a[3]!, (int)a[4]!, (int)a[5]!, (int?)a[6]);
+                    return null;
                 default: return null;
             }
         });
@@ -320,6 +339,7 @@ internal static class NativeGuiChecks
         var coinItem = new Item { Code = new AssetLocation("coinage:coin-copper-sm"), ItemId = 700, MaxStackSize = 64 };
         var silverItem = new Item { Code = new AssetLocation("coinage:coin-silver-sm"), ItemId = 701, MaxStackSize = 64 };
         var goodsItem = new Item { Code = new AssetLocation("game:firewood"), ItemId = 702, MaxStackSize = 64, CreativeInventoryTabs = ["general"] };
+        var carrot = new Item { Code = new AssetLocation("game:vegetable-carrot"), ItemId = 704, CollectibleBehaviors = [] };
         var coreItem = new ItemCivilizationCore { Code = new AssetLocation("vsscsmod:civilizationcore"), ItemId = 703, MaxStackSize = 1 };
         var displayStack = new ItemStack(goodsItem); displayStack.Attributes.SetString("trade-preview", "goods");
         var goodsPreview = new EconomyItemView { Key = "wood", Name = "木柴", Code = goodsItem.Code.ToString(), Count = 32, Stack = displayStack.ToBytes() };
@@ -330,6 +350,7 @@ internal static class NativeGuiChecks
             "get_Collectibles" => new List<CollectibleObject> { goodsItem,coinItem,silverItem },
             "get_Player" => player, "PlayerByUid" => a?[0] as string == "chief" ? player : null, "get_Config" => worldConfig,
             "GetItem" => a?[0] is AssetLocation coreCode && coreCode == coreItem.Code ? coreItem
+                : a?[0] is AssetLocation produce && produce == carrot.Code ? carrot
                 : a?[0] is int id ? id == goodsItem.ItemId ? goodsItem : id == silverItem.ItemId ? silverItem : coinItem
                 : a?[0] is AssetLocation code && code == goodsItem.Code ? goodsItem : a?[0] is AssetLocation silver && silver == silverItem.Code ? silverItem : coinItem, _ => null });
         var events = Proxy.Make<IClientEventAPI>((m, a) =>
@@ -377,11 +398,12 @@ internal static class NativeGuiChecks
         var nameBackground = wc.GetElement("name-background");
         check(nameBackground?.GetType() == typeof(GuiElementDialogBackground)
             && !(bool)typeof(GuiElementDialogBackground).GetField("withTitlebar", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(nameBackground)!,
-            "Name entry must use the native background without reserving an absent titlebar.");
+            "Name entry should use a native background without a dismissible title bar.");
         var gameNameInput = wc.GetTextInput("game-name");
-        check(wc.GetStaticText("game-name-label").GetText() == "玩家游戏名"
-            && wc.Bounds.fixedHeight == 150 && wc.GetElement("decline") == null && wc.GetElement("rules-content") == null,
-            "Name entry must be compact and contain no rules or decline control.");
+        check(wc.GetStaticText("name-title").GetText() == guidancePacket.Title
+            && wc.GetStaticText("game-name-label").GetText() == "玩家游戏名"
+            && wc.GetElement("decline") == null && wc.GetElement("rules-content") == null,
+            "Name entry must display the server title and name label without rules or a decline control.");
         gameNameInput.SetValue("王文明_2026");
         typeof(GuidanceWindow).GetMethod("Choose", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(welcome, [true]);
         check(guidanceDecisions is [{ Agree: true, GameName: "王文明_2026", Nonce: "native-guidance" }],
@@ -397,17 +419,25 @@ internal static class NativeGuiChecks
             "Resuming guidance must preserve its pending decision and name while still requiring server confirmation.");
         frameWidth = 1000; frameHeight = 700; RuntimeEnv.GUIScale = 1.25f;
         welcome.OnRenderGUI(0);
-        check(welcome.SingleComposer.Bounds.fixedHeight == 150
+        check(welcome.SingleComposer.GetStaticText("name-title").GetText() == guidancePacket.Title
             && welcome.SingleComposer.GetTextInput("game-name").GetText() == "王文明_2026"
             && !welcome.SingleComposer.GetButton("agree").Enabled,
             "Guidance resizing must follow civilization sizing while preserving the draft, reading position and pending submission.");
-        frameWidth = 1280; frameHeight = 800; RuntimeEnv.GUIScale = 1;
+        frameWidth = 640; frameHeight = 480; RuntimeEnv.GUIScale = 1.5f;
         welcome.OnRenderGUI(0);
-        guidancePacket.Error = "这个玩家游戏名已被使用，请选择另一个。";
+        guidancePacket.Error = "玩家游戏名需 1–32 个字符，可用文字、数字、空格、下划线、连字符、撇号或间隔号，首尾不能有空格。";
         welcome.Update(guidancePacket);
+        scenario = "640-name-error"; Capture(welcome);
+        var titleBounds = welcome.SingleComposer.GetStaticText("name-title").Bounds;
+        var nameError = welcome.SingleComposer.GetStaticText("name-error");
+        check(titleBounds.renderY + titleBounds.OuterHeight <= welcome.SingleComposer.GetStaticText("game-name-label").Bounds.renderY
+            && nameError.GetText().Contains('\n') && nameError.GetText().Replace("\n", "") == guidancePacket.Error
+            && nameError.Bounds.renderY + nameError.Bounds.OuterHeight <= welcome.SingleComposer.GetButton("agree").Bounds.renderY
+            && welcome.SingleComposer.Bounds.OuterHeight <= frameHeight, "Wrapped title and error must fit on a small screen.");
         check(welcome.SingleComposer.GetTextInput("game-name").GetText() == "王文明_2026"
             && welcome.SingleComposer.GetButton("agree").Enabled, "A rejected guidance decision must preserve fields and allow retry.");
         welcome.Release();
+        frameWidth = 1280; frameHeight = 800; RuntimeEnv.GUIScale = 1;
 
         // Reproduce an early guidance packet overlapping native character creation
         // and a local pause. Neither path may cover the UI needed to finish joining.
@@ -463,7 +493,8 @@ internal static class NativeGuiChecks
         using (var rebirth = new GuidanceWindow(api, guidancePacket, guidanceDecisions.Add))
         {
             Capture(rebirth);
-            check(rebirth.SingleComposer.Bounds.OuterWidth <= frameWidth && rebirth.SingleComposer.Bounds.OuterHeight <= frameHeight,
+            check(rebirth.SingleComposer.GetStaticText("name-title").GetText() == guidancePacket.Title
+                && rebirth.SingleComposer.Bounds.OuterWidth <= frameWidth && rebirth.SingleComposer.Bounds.OuterHeight <= frameHeight,
                 "Reincarnation guidance must fit a small screen at fractional scale.");
             typeof(GuidanceWindow).GetMethod("Choose", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(rebirth, [false]);
             check(guidanceDecisions.Last().Agree, "Legacy decline invocation must not send a decision.");
@@ -782,7 +813,7 @@ internal static class NativeGuiChecks
                     if (alpha != 255) opaque = false;
                     if (alpha is > 0 and < 255) translucentPixels++;
                 }
-            if (window is ServerAnnouncementHud)
+            if (window is ServerAnnouncementHud or TaskHud)
             {
                 int x = (int)(bounds.renderX + GuiStyle.ElementToDialogPadding * RuntimeEnv.GUIScale / 4);
                 int y = (int)(bounds.renderY + bounds.OuterHeight / 2);
@@ -939,6 +970,96 @@ internal static class NativeGuiChecks
         }
         try
         {
+            using (var tasks = new TaskHud(api))
+            {
+                var first = new TaskHudRow { Id = "builder:wood", Title = "收集木柴", IconCode = "game:firewood", Target = 32, Progress = 12 };
+                var packet = new TaskHudPacket { Rows = [first,
+                    new() { Id = "vsscsmod:harvest/game:crop-carrot-7", Title = "game:crop-carrot-7", Harvest = true,
+                        IconCode = "game:vegetable-carrot", Progress = 3, Target = 16 },
+                    first with { Id = "trade:wood", Title = "交付木柴", Progress = 32 }] };
+                tasks.Update(packet);
+                var initial = tasks.SingleComposer;
+                check(tasks.IsOpened() && !tasks.Focusable && !tasks.ShouldReceiveMouseEvents()
+                    && !tasks.ShouldReceiveKeyboardEvents() && !tasks.OnEscapePressed(), "Tasks must not interfere with gameplay.");
+                renderedItemStacks.Clear();
+                scenario = "tasks"; Capture(tasks);
+                check(renderedItemStacks.Select(s => s.Slot.Itemstack?.Item).SequenceEqual([goodsItem, carrot, goodsItem])
+                    && initial.GetStaticText("task-1").GetText() == "领地收割 · 胡萝卜"
+                    && initial.GetStaticText("task-0").GetText() == first.Title
+                    && initial.GetStaticText("progress-0").GetText() == "12/32"
+                    && initial.GetElement("icon-0").Bounds.renderX < initial.GetStaticText("task-0").Bounds.renderX
+                    && initial.GetStaticText("task-0").Bounds.renderX < initial.GetStaticText("progress-0").Bounds.renderX
+                    && initial.Bounds.renderX < 30 && initial.Bounds.renderY < 30,
+                    "The top-left task overlay must render actual stacks, names and right-aligned progress.");
+                tasks.Update(new() { Rows = [.. packet.Rows] }); tasks.OnRenderGUI(0);
+                check(ReferenceEquals(initial, tasks.SingleComposer), "Unchanged task data must not recompose.");
+                using var clock = new ClockPanel(api, "hudclock:mainhud");
+                using var storm = new ClockPanel(api, "hudclock:stormhud");
+                clock.Show(0, 0, 132);
+                int reads = openedGuiReads;
+                for (int i = 0; i < 120; i++) tasks.OnRenderGUI(1f / 240);
+                tasks.OnRenderGUI(.02f);
+                check(openedGuiReads == reads + 1 && ReferenceEquals(initial, tasks.SingleComposer)
+                    && initial.Bounds.renderY == 140 && initial.GetElement("icon-0").Bounds.renderY > 140,
+                    "Clock avoidance must reuse the composer and check opened panels only twice per second.");
+                storm.Show(0, 127, 52);
+                tasks.OnRenderGUI(.51f);
+                check(initial.Bounds.renderY == 187 && ReferenceEquals(initial, tasks.SingleComposer),
+                    "The task overlay must clear the entire stack of clock and storm panels.");
+                storm.TryClose();
+                clock.Show(900, 0, 115);
+                tasks.OnRenderGUI(.51f);
+                check(initial.Bounds.renderY == 8, "Moving the clock away should release the top-left corner.");
+                frameWidth = 1280; frameHeight = 480; RuntimeEnv.GUIScale = 1.5f;
+                clock.Show(0, 0, 149);
+                tasks.OnRenderGUI(0);
+                var beside = tasks.SingleComposer.Bounds;
+                check(beside.renderX >= clock.SingleComposer.Bounds.OuterWidth + 11 && beside.renderY == 12,
+                    $"Short screen layout failed at {beside.renderX},{beside.renderY} beside {clock.SingleComposer.Bounds.OuterWidth}.");
+                frameWidth = 1280; frameHeight = 800;
+                tasks.OnRenderGUI(0);
+                var below = tasks.SingleComposer;
+                check(below.Bounds.renderY >= clock.SingleComposer.Bounds.OuterHeight + 11 && below.Bounds.renderX == 12,
+                    "HUD Clock bounds must be converted from pixels to scaled game coordinates.");
+                clock.TryClose();
+                tasks.OnRenderGUI(.51f);
+                check(tasks.SingleComposer.Bounds.renderY == 12, "Closing the clock should restore the original position.");
+                reads = openedGuiReads;
+                tasks.Update(new() { Rows = [first with { Progress = 13 }] });
+                tasks.Update(packet);
+                check(reads == openedGuiReads, "Progress updates should reuse the measured clock position.");
+                frameWidth = 640; frameHeight = 480; RuntimeEnv.GUIScale = 1.5f;
+                clock.Show(0, 0, 234);
+                storm.Show(0, 229, 57);
+                tasks.OnRenderGUI(0);
+                var compact = tasks.SingleComposer;
+                check(compact.Bounds.renderX >= clock.SingleComposer.Bounds.OuterWidth + 11
+                    && compact.Bounds.renderX + compact.Bounds.OuterWidth <= frameWidth
+                    && compact.Bounds.renderY + compact.Bounds.OuterHeight < frameHeight - 100 * RuntimeEnv.GUIScale
+                    && compact.GetStaticText("progress-0").GetText() == "12/32"
+                    && compact.GetStaticText("progress-0").Bounds.renderY > compact.GetElement("icon-0").Bounds.renderY,
+                    "On a narrow display the icon and progress must fit beside the clock without entering the hotbar.");
+                clock.TryClose(); storm.TryClose();
+                tasks.OnRenderGUI(.51f);
+                check(!ReferenceEquals(initial, tasks.SingleComposer), "HUD must follow screen and GUI scale changes.");
+                tasks.Update(new() { Rows = Enumerable.Range(0, 12).Select(i => first with { Id = $"a:{i}",
+                    Title = new string('木',100), Progress = 101, Target = 99999 }).ToList() });
+                var small = tasks.SingleComposer;
+                scenario = "640-tasks"; Capture(tasks);
+                check(small.Bounds.OuterWidth < frameWidth && small.Bounds.OuterHeight < frameHeight
+                    && small.GetStaticText("heading").GetText().Contains("另有")
+                    && small.GetStaticText("task-0").GetText().EndsWith('…')
+                    && small.GetStaticText("progress-0").GetText() == "101/99999", "Small-screen tasks need a bounded layout with complete numbers.");
+                tasks.Update(new());
+                check(!tasks.IsOpened() && !tasks.Composers.Values.Any(), "An empty task list should hide and free its GUI.");
+                reads = openedGuiReads;
+                tasks.OnRenderGUI(1);
+                check(openedGuiReads == reads, "An empty task HUD must skip clock lookups.");
+                frameWidth = 1280; frameHeight = 800; RuntimeEnv.GUIScale = 1;
+                tasks.Update(packet);
+                check(tasks.IsOpened(), "A later task must reopen the HUD.");
+                tasks.Update(new());
+            }
             if (Environment.GetEnvironmentVariable("VSCN_MANAGEMENT_GUI_ONLY")=="1")
             {
                 foreach(var size in new[]{(1280,800,1f),(1280,800,1.125f),(640,480,1.5f)})
@@ -995,7 +1116,10 @@ internal static class NativeGuiChecks
             frameWidth = 1280; frameHeight = 800; RuntimeEnv.GUIScale = 1.125f;
             using (var fractionalGuidance = new GuidanceWindow(api, new GuidancePacket { Required = true, Nonce = "fractional" }, guidanceDecisions.Add))
             {
-                fractionalGuidance.TryOpen(); scenario = "1125-native-name"; Capture(fractionalGuidance); fractionalGuidance.Release();
+                fractionalGuidance.TryOpen(); scenario = "1125-native-name"; Capture(fractionalGuidance);
+                check(fractionalGuidance.SingleComposer.GetStaticText("name-title").GetText() == "设置玩家游戏名",
+                    "An empty server title needs a name entry heading.");
+                fractionalGuidance.Release();
             }
             foreach (var size in new[] { (1280, 800, 1f), (640, 480, 1.5f) }
                 .Where(s => Environment.GetEnvironmentVariable("VSCN_GUI_WIDTH") is not { } width || s.Item1.ToString() == width))
@@ -1586,7 +1710,7 @@ internal static class NativeGuiChecks
                 }
                 var footerButtons=window.SingleComposer.GetContainer("tribe-footer").Elements.OfType<GuiElementTextButton>().ToArray();
                 check(footerButtons.All(b=>b.Bounds.fixedY==footerButtons[0].Bounds.fixedY) && !footerButtons.Any(b=>b.Text.Contains("附庸")),"Footer must remain one row without outpost controls.");
-                var fixedButton=FooterButton("查看领地"); double footerY=fixedButton.Bounds.renderY;
+                var fixedButton=FooterButton("查看领地：关"); double footerY=fixedButton.Bounds.renderY;
                 window.SingleComposer.GetScrollbar("scrollbar").CurrentYPosition=150;window.SingleComposer.GetScrollbar("scrollbar").TriggerChanged();
                 check(fixedButton.Bounds.renderY==footerY,"Scrolling members moved footer.");
                 ClickElement(window,FooterButton(translations["ui.invite-nearby"]));check(requests.Last().Action=="invite","Invite action lost.");
@@ -1630,8 +1754,33 @@ internal static class NativeGuiChecks
                 scenario=$"{frameWidth}-building-territory";Capture(window);
                 check(!requests.Any(r=>r.Action=="territory-preview" && r.Target=="candidate-room"),"Retired room candidates must not trigger a preview.");
                 int beforePreview=requests.Count;
-                ClickElement(window,FooterButton("查看领地"));
+                ClickElement(window,FooterButton("查看领地：关"));
                 check(requests.Count==beforePreview+1 && requests.Last().Action=="territory-preview","Polygon preview action missing.");
+                window.OnRenderGUI(0);
+                var activeToggle=window.SingleComposer.GetContainer("tribe-footer").Elements.OfType<GuiElementTextButton>()
+                    .Single(button=>button.Text=="查看领地：开");
+                var footerClip=window.SingleComposer.GetContainer("tribe-footer").InsideClipBounds!;
+                var statusBounds=window.SingleComposer.GetStaticText("territory-status").Bounds;
+                check(activeToggle.Enabled && activeToggle.Bounds.renderX + activeToggle.Bounds.OuterWidth <= footerClip.renderX + footerClip.InnerWidth + 1
+                    && statusBounds.renderY + statusBounds.OuterHeight <= activeToggle.Bounds.renderY,
+                    "The full toggle state must be visible below the territory details before the next snapshot.");
+                window.Close();
+                check(!window.IsVisible && !requests.Skip(beforePreview).Any(r=>r.Action=="territory-clear-preview"),
+                    "Closing the window must leave territory rendering enabled.");
+                snapshot.Open=true; window.Update(snapshot); snapshot.Open=false;
+                scenario=$"{frameWidth}-territory-on"; Capture(window);
+                ClickElement(window,FooterButton("查看领地：开")); window.OnRenderGUI(0);
+                check(requests.Last().Action=="territory-clear-preview" && FooterButton("查看领地：关").Enabled,
+                    "The reopened window must allow turning the preview off explicitly.");
+                ClickElement(window,FooterButton("查看领地：关"));
+                snapshot.BoundaryDisplayEnabled=false; window.Update(snapshot); window.OnRenderGUI(0);
+                check(requests.Last().Action=="territory-clear-preview" && !FooterButton("查看领地：关").Enabled,
+                    "Disabling previews on the server must reset the switch.");
+                snapshot.BoundaryDisplayEnabled=true; window.Update(snapshot); window.OnRenderGUI(0);
+                ClickElement(window,FooterButton("查看领地：关"));
+                window.Close(); window.Update(new CivilizationSnapshotPacket());
+                check(requests.Last().Action=="territory-clear-preview", "Leaving the tribe must clear a persistent preview while the window is closed.");
+                snapshot.Open=true; window.Update(snapshot); snapshot.Open=false;
                 snapshot.TerritoryMemberCount=5; snapshot.TerritoryArea=2560; snapshot.TerritoryBudget=2304;
                 snapshot.TerritoryPendingShrinkArea=256;
                 snapshot.TerritoryShrinkDeadlines=[new() {MemberTier=6,ExpiresAtUtc=snapshot.ServerTime+86400000}];

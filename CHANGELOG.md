@@ -1,6 +1,22 @@
 # 更新日志 / Changelog
 
-本文记录 1.0.0 至 1.0.7 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.7 使用首次本地打包日期。
+本文记录 1.0.0 至 1.0.8 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.8 使用首次本地打包日期。
+
+## 1.0.8 — 2026-12-19
+
+**中文**
+- Tab 菜单采用原版浮雕图标按钮。姓名窗口恢复欢迎与转生标题，长提示可换行。
+- 查看领地改为开关，关闭窗口后仍可查看半透明边界和圆角轮廓。实际领地保护范围保持不变。
+- 左上角任务 HUD 使用游戏物品模型，显示任务与进度。其他服务端模组可通过 `ITaskHud` 注册、更新、完成或移除个人任务。
+- 任务栏自动避让 HUD Clock 的时钟和风暴提示。仅在有任务时定时检查位置，移动时复用现有界面。
+- 领地耕地有成熟作物时自动显示收割任务，按作物统计，部落成员共享实时进度。新成熟的作物加入本轮，收完后隐藏。`Territory.HarvestTasksEnabled` 默认开启，旧配置中设为 0 的收割目标仍表示关闭。
+
+**English**
+- The Tab menu uses native embossed icon buttons. Name entry shows the welcome or reincarnation heading and wraps long messages.
+- Territory visibility stays on after closing the window. Translucent walls and rounded borders preserve the existing protection rules.
+- The top-left HUD displays item models, task names and progress. Server mods can register, update, complete and remove tasks through `ITaskHud`.
+- The task HUD avoids HUD Clock and its storm warning. It checks for overlap only while visible and reuses the existing UI for position changes.
+- Ripe crops on claimed farmland automatically create shared harvest tasks for the tribe. Each crop's total grows as more plants ripen and its row disappears when none remain. `Territory.HarvestTasksEnabled` defaults to true and honors a previous harvest target of zero as an opt-out.
 
 ## 1.0.7 — 2026-12-15
 
@@ -91,12 +107,13 @@
 <details>
 <summary>版本时间记录 / Version timestamps</summary>
 
-1.0.0 至 1.0.5 的发布时间取自 [Vintage Story ModDB](https://mods.vintagestory.at/scsmod)，按 UTC 解读 [API](https://mods.vintagestory.at/api/mod/vsscsmod) 的 `created` 字段。1.0.6 至 1.0.7 记录首次本地打包时间。
+1.0.0 至 1.0.5 的发布时间取自 [Vintage Story ModDB](https://mods.vintagestory.at/scsmod)，按 UTC 解读 [API](https://mods.vintagestory.at/api/mod/vsscsmod) 的 `created` 字段。1.0.6 至 1.0.8 记录首次本地打包时间。
 
-For 1.0.0–1.0.5, the timestamps use the ModDB release field `created`, interpreted as UTC. Versions 1.0.6 and 1.0.7 record the first local build.
+For 1.0.0–1.0.5, the timestamps use the ModDB release field `created`, interpreted as UTC. Versions 1.0.6–1.0.8 record the first local build.
 
 | 版本 / Version | 北京时间 / UTC+8 | UTC | 记录 / Record |
 | --- | --- | --- | --- |
+| 1.0.8 | 2026-12-19 19:58:55 | 2026-12-19 11:58:55 | 首次本地打包 / First local build |
 | 1.0.7 | 2026-12-15 02:37:08 | 2026-12-14 18:37:08 | 首次本地打包 / First local build |
 | 1.0.6 | 2026-12-14 23:06:31 | 2026-12-14 15:06:31 | 首次本地打包 / First local build |
 | 1.0.5 | 2026-12-13 18:30:19 | 2026-12-13 10:30:19 | ModDB #70923 |

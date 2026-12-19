@@ -2,11 +2,11 @@
 
 [English](README_en.md) · [更新日志](CHANGELOG.md)
 
-Seraph Civilization Simulation（`vsscsmod`），版本 **1.0.7**。
+Seraph Civilization Simulation（`vsscsmod`），版本 **1.0.8**。
 
 适用于 Vintage Story 1.22.3–1.22.7。客户端和服务端均需安装。
 
-更新含 DLL 的模组后，请完全退出游戏再启动。客户端本次运行已加载 1.0.7 时，游戏内置下载器下载含 DLL 的模组后，再次进入世界会提示重启。首次升级或使用外部更新器时，请手动重启。
+更新含 DLL 的模组后，请完全退出游戏再启动。客户端本次运行已加载 1.0.8 时，游戏内置下载器下载含 DLL 的模组后，再次进入世界会提示重启。首次升级或使用外部更新器时，请手动重启。
 
 若进服时提示缺少 `vsscsmod.channel` 或 `VsscpLampItem`，请核对游戏目录的 `Mods`、存档数据目录的 `Mods` 和 `ModsByServer`，确保只启用与服务端一致的版本。`VsscpLampItem` 是 `vsscsmod.dll` 为 `FuelLampItem` 注册的兼容名称。
 
@@ -35,12 +35,38 @@ Easy Building 的竹块、草捆屋顶和茅草回收按拆解后的数量结算
 | 操作 | 功能 |
 | --- | --- |
 | 短按 Tab | 打开或关闭文明核心菜单 |
+| 部落 → 详情 → 查看领地 | 切换半透明领地边界，关闭窗口后保持显示，退出世界或部落时关闭 |
 | 长按 Tab | 查看自己与本部落在线成员，松开隐藏 |
 | Ctrl+Tab | 显示聊天记录 |
 | 指向 5 格内有报价的玩家，按 Ctrl+T | 打开交易窗口 |
 | 地图窗口 → 绘制范围 | 左手持木炭笔，鼠标左键绘制闭合范围 |
 | 地图窗口 → 设置 | 调整地图文字及标记图标缩放 |
 | 文明核心 → 管理员设置 | 查看、保存、热重载、重置或刷新配置，仅管理员可见 |
+
+## 左上角任务 HUD
+
+任务栏自动避让 HUD Clock 的时钟和风暴提示，优先放在它们下方。下方空间不足时改放右侧，侧边较窄时仅显示物品图标和进度。时钟关闭或移走后，任务栏恢复原位。客户端只在有任务时定时检查位置，单纯移动时复用已有界面。
+
+领地实时农务默认开启。部落有成员在线时，服务器约每秒检查一次领地内已加载的耕地。作物成熟后，所有在线成员的左上角会自动显示收获物模型、任务名称和共享进度。进服前已成熟的作物也会显示。区块卸载时保留上次确认的数量，重新加载后核对。
+
+每种作物单独显示“已收割 / 本轮总数”。例如有 8 株成熟胡萝卜时显示 `0/8`，队友收割 3 株后显示 `3/8`，又成熟 2 株时变为 `3/10`。生存模式下实际收割的每株成熟作物计一次，镰刀收割也按株数计算。野生、未成熟或受保护未能收割的作物不计入。枯死和创造模式移除只减少待收数量。该作物收完后任务隐藏，下次成熟时从零开始。
+
+服务器配置 `Territory.HarvestTasksEnabled` 设为 `false` 可关闭实时农务。旧配置 `HarvestTaskTarget` 为 0 时沿用关闭状态，其他值按开启处理，目标数量由田间实际情况决定。
+
+### 其他模组接入
+
+引用 `vsscsmod.dll`，在服务端主线程通过 `SeraphCivilizationSimulation` 命名空间的 `ITaskHud` 操作。下面各行分别对应任务开始、进度变化、完成和取消。由接入模组保存自己的进度，在玩家重新进入世界时重新注册。
+
+```csharp
+ITaskHud hud = sapi.ModLoader.GetModSystem<VscnCivilizationModSystem>().Tasks;
+hud.RegisterTask(player, "mybuild:firewood", "收集木柴", "game:firewood", target: 32, progress: 0);
+hud.UpdateTask(player, "mybuild:firewood", 12);
+hud.CompleteTask(player, "mybuild:firewood");
+// 取消时调用
+hud.RemoveTask(player, "mybuild:firewood");
+```
+
+任务 ID 在每名玩家内唯一，建议以模组 ID 开头。`vsscsmod:harvest/` 为内置收割任务保留。图标可用物品或方块代码。更新时传入当前总数，达到目标自动完成。接口返回是否发生变化。HUD 优先显示最近更新的任务，最多六项，小屏自动减少行数，无任务时隐藏。
 
 ## 指令
 
