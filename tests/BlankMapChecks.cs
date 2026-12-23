@@ -48,6 +48,7 @@ internal static class BlankMapChecks
         native.OnHeldInteractStep(.2f, old, artist, null!, null!);
         check(old.Itemstack.Attributes.HasAttribute("mapRotation") && old.Itemstack.Attributes.GetInt("mapPositionX") == 45
             && pencil.GetRemainingDurability(toolStack) == 498, "An old map must initialize with one native stroke.");
+        UseSheet(native.LastCodePart(), check);
         UseSheet(native.LastCodePart(), check, native, pencil);
         MountedPrintChecks.Run(native, pencil, check);
     }
@@ -201,12 +202,23 @@ internal static class BlankMapChecks
             entity.Api = client;
             check(entity.OnTesselation(pool, null!), "Suppress the default cube for every covered cell.");
         }
-        var vertices = meshes.Single().xyz.Chunk(3).ToArray();
-        float side = material == "papyrus" ? .75f : 1;
-        check(vertices.Min(v => v[0]) == 9f / 16 && vertices.Max(v => v[0]) == 9f / 16 + side
-            && vertices.Min(v => v[2]) == 9f / 16 && vertices.Max(v => v[2]) == 9f / 16 + side
-            && vertices.Min(v => v[1]) == 0 && vertices.Max(v => v[1]) == 1f / 64,
-            "The single rendered sheet must match the targeted voxel, size and contact plane.");
+        var blankParts = entities[anchor].Parts;
+        if (native == null)
+        {
+            var vertices = meshes.Single().xyz.Chunk(3).ToArray();
+            float side = material == "papyrus" ? .75f : 1;
+            check(vertices.Min(v => v[0]) == 9f / 16 && vertices.Max(v => v[0]) == 9f / 16 + side
+                && vertices.Min(v => v[2]) == 9f / 16 && vertices.Max(v => v[2]) == 9f / 16 + side
+                && vertices.Min(v => v[1]) == 0 && vertices.Max(v => v[1]) == 1f / 64,
+                "The single blank sheet must match the targeted voxel, size and contact plane.");
+            blankParts[0].Drawing = new TreeAttribute();
+            meshes.Clear();
+            check(entities[anchor].OnTesselation(pool, null!) && meshes.Count == 0,
+                "Drawn paper must not render a second blank sheet beneath the native map layers.");
+            blankParts[0].Drawing = null;
+        }
+        else check(meshes.Count == 0,
+            "A directly mounted map must render only its native terrain and marker layers.");
         var api = Proxy.Make<ICoreAPI>((m, a) => m.Name switch
         { "get_World" => actor.World, "get_Side" => EnumAppSide.Server, _ => null });
         AccessTools.Field(typeof(Block), "api").SetValue(block, api);
@@ -248,7 +260,9 @@ internal static class BlankMapChecks
         try
         {
             field.SetValue(paper.Item, system);
-            actor.CameraPos.Set(11, 13, 12);
+            var normal = sheet.Face.Normali;
+            actor.CameraPos.Set(anchor.X + .5 + normal.X * 2, anchor.InternalY + .5 + normal.Y * 2,
+                anchor.Z + .5 + normal.Z * 2);
             using var renderer = new MountedMapRenderer(api, anchor, sheet, paper);
             renderer.OnRenderFrame(.01f, EnumRenderStage.Opaque);
             var state = ImmersiveMapCompatibility.Call(system, "GetOrCreateState", paper.Item, paper)!;
@@ -257,6 +271,14 @@ internal static class BlankMapChecks
                 && ImmersiveMapCompatibility.Property(state, "RequestedZ") is 45
                 && ImmersiveMapCompatibility.Property(state, "RequestedWaypoints") is byte[] points
                 && points.SequenceEqual(new byte[] { 8, 5 }), "Native renderer must use the held rotation, center and waypoint data.");
+            var wall = MountedMap.At(BlockFacing.NORTH, new Vec3d(.5, .5, 1), 0, 16)!;
+            using var wallRenderer = new MountedMapRenderer(api, anchor, wall, paper);
+            var n = wall.Face.Normali;
+            actor.CameraPos.Set(anchor.X + .5 + n.X * 2, anchor.InternalY + .5 + n.Y * 2,
+                anchor.Z + .5 + n.Z * 2);
+            wallRenderer.OnRenderFrame(.01f, EnumRenderStage.Opaque);
+            check(ImmersiveMapCompatibility.Property(state, "RequestedRotation") is 1.37f,
+                "A wall-mounted map must request its native data from the front-facing wall view.");
         }
         finally { field.SetValue(paper.Item, previous); }
     }

@@ -102,11 +102,12 @@ internal static class MountedPrintChecks
         source.Attributes.SetBytes("waypoints", [9, 1]);
         source.Attributes.SetBytes(MapDrawingDocument.Attribute, [2, 6]);
         string before = ImmersiveMapCompatibility.Fingerprint(source);
-        void Copy()
+        void Copy(BlockSelection? destination = null)
         {
             slot.Itemstack = source;
             actor.Controls.CtrlKey = false; actor.Controls.ShiftKey = true;
-            var hit = Hit(width-.02, width-.02);
+            var hit = destination ?? Hit(width-.02, width-.02);
+            selection = hit;
             var handling = EnumHandHandling.NotHandled;
             native.OnHeldInteractStart(slot, actor, hit, null!, true, ref handling);
             native.OnHeldInteractStart(slot, actor, hit, null!, false, ref handling);
@@ -161,5 +162,18 @@ internal static class MountedPrintChecks
             && ImmersiveMapCompatibility.Fingerprint(returned.Single()) == before, "Only the selected sheet returns as a drawn map with all original data.");
         Place(Hit(width+.01, .3));
         check(Owners().Count == 4 && Owners().Count(p => p.Print == null) == 1, "A replaced blank must stay blank.");
+
+        var wallAnchor = anchor.UpCopy();
+        var wallSheet = MountedMap.At(BlockFacing.NORTH, new Vec3d(.5, .5, .01), 0, size)!;
+        var wallPaper = new MountedPaper(wallAnchor, wallSheet, material, Guid.NewGuid().ToString("N"));
+        foreach (var pos in wallSheet.Cells(wallAnchor))
+            cells[pos] = new BlockEntityMountedMap { Block = block, Pos = pos, Parts = [wallPaper] };
+        var wallHit = new BlockSelection { Position = wallAnchor, Face = BlockFacing.NORTH,
+            HitPosition = new Vec3d(.5, .5, 1.01), SelectionBoxIndex = 0 };
+        check(MountedPaper.Find(accessor, wallHit)?.Same(wallPaper) == true,
+            "A wall ray hit must resolve the sheet behind its thin wall-plane selection box.");
+        Copy(wallHit);
+        check(wallPaper.Print != null && Durability() < 19,
+            $"Shift + right-click must copy map data onto a wall-mounted blank (print={wallPaper.Print != null}, durability={Durability()}).");
     }
 }

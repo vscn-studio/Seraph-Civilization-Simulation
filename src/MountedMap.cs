@@ -277,7 +277,9 @@ public sealed class BlockEntityMountedMap : BlockEntity
         if (Api is not ICoreClientAPI client) return true;
         foreach (var part in Parts)
         {
-            if (!Pos.Equals(part.Anchor)) continue;
+            // Drawn paper is rendered exclusively by Immersive Maps. A blank
+            // cube beneath it appears as a second, floating map on walls.
+            if (!Pos.Equals(part.Anchor) || part.Drawing != null || part.Print != null) continue;
             var mesh = client.TesselatorManager.GetDefaultBlockMesh(Block).Clone();
             var sheet = part.Sheet;
             var b = sheet.Bounds;
