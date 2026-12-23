@@ -1,6 +1,16 @@
 # 更新日志 / Changelog
 
-本文记录 1.0.0 至 1.0.9 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.9 使用首次本地打包日期。
+本文记录 1.0.0 至 1.0.10 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.10 使用首次本地打包日期。
+
+## 1.0.10 — 2026-12-23
+
+**中文**
+- 修复已绘制地图贴附在墙面时额外显示空白纸、地图数据悬浮于纸面的问题。带有地形、标点和绘图数据的地图现由 Immersive Maps 原生图层完整显示。
+- 修复 Shift＋右键无法把地图数据复制到墙面空白地图的问题。准心命中薄纸选框及其跨格部分时均可识别目标纸张。
+
+**English**
+- Fixed drawn maps mounted on walls showing an extra blank sheet with floating map data. Immersive Maps now renders the complete terrain, waypoint and drawing layers directly on the paper.
+- Fixed Shift + right-click failing to copy map data onto wall-mounted blank sheets. Thin paper hitboxes and their cross-block portions now resolve to the correct target sheet.
 
 ## 1.0.9 — 2026-12-23
 
@@ -125,7 +135,7 @@
 <details>
 <summary>版本时间记录 / Version timestamps</summary>
 
-1.0.0 至 1.0.5 的发布时间取自 [Vintage Story ModDB](https://mods.vintagestory.at/scsmod)，按 UTC 解读 [API](https://mods.vintagestory.at/api/mod/vsscsmod) 的 `created` 字段。1.0.6 至 1.0.9 记录首次本地打包时间。
+1.0.0 至 1.0.5 的发布时间取自 [Vintage Story ModDB](https://mods.vintagestory.at/scsmod)，按 UTC 解读 [API](https://mods.vintagestory.at/api/mod/vsscsmod) 的 `created` 字段。1.0.6 至 1.0.10 记录首次本地打包时间。
 
 For 1.0.0–1.0.5, the timestamps use the ModDB release field `created`, interpreted as UTC. Versions 1.0.6–1.0.8 record the first local build.
 
