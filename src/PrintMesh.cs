@@ -47,17 +47,17 @@ internal sealed class PrintMesh : IDisposable
         if (Sources.TryGetValue(stack, out var source)) source.State = state;
     }
 
-    internal static MeshData Quad(PaperPrint ink, float side, int layer, float[] uv)
+    internal static MeshData Quad(PaperPrint ink, float side, int layer, float[] uv, bool back = false)
     {
         var mesh = QuadMeshUtil.GetQuad();
-        Array.Reverse(mesh.Indices);
+        if (!back) Array.Reverse(mesh.Indices);
         mesh.Flags = new int[4];
         mesh.Rgba = Enumerable.Repeat((byte)255, 16).ToArray();
         for (int i = 0; i < 4; i++)
         {
             mesh.xyz[3*i] = Math.Clamp((ink.CenterX * 2 + mesh.xyz[3*i] * ink.Size) / side, -1f, 1f);
             mesh.xyz[3*i+1] = Math.Clamp((ink.CenterY * 2 + mesh.xyz[3*i+1] * ink.Size) / side, -1f, 1f);
-            mesh.xyz[3*i+2] = layer * .01f;
+            mesh.xyz[3*i+2] = back ? -.01f : layer * .01f;
         }
         SetUv(mesh, ink, side, uv);
         return mesh;
@@ -87,19 +87,23 @@ internal sealed class PrintMesh : IDisposable
             shared.Model = model;
         }
         if (shared.Terrain == null) return null;
-        float[] Uv(int layer) => layer == 0 ? shared.Terrain.Uv : layer == 1 ? Full : shared.Marker!.Uv;
+        int dataLayers = shared.Marker == null ? 2 : 3;
+        float[] Uv(int layer) => layer == 0 ? shared.Terrain.Uv
+            : layer == 1 ? Full : layer == dataLayers ? Full : shared.Marker!.Uv;
         if (original != model)
         {
             projected?.Dispose();
             layers.Clear();
-            int count = shared.Marker == null ? 2 : 3;
+            int count = dataLayers + 1;
             for (int i = 0; i < count; i++)
             {
                 var uv = Uv(i);
-                layers.Add((Quad(print, side, i, uv), uv[..8]));
+                layers.Add((Quad(print, side, i, uv, i == dataLayers), uv[..8]));
             }
-            projected = new MultiTextureMeshRef(layers.Select(l => api.Render.UploadMesh(l.Mesh)).ToArray(),
-                model.textureids[..count]);
+            int[] textures = shared.Marker == null
+                ? [model.textureids[0], model.textureids[1], model.textureids[^1]]
+                : [model.textureids[0], model.textureids[1], model.textureids[2], model.textureids[^1]];
+            projected = new MultiTextureMeshRef(layers.Select(l => api.Render.UploadMesh(l.Mesh)).ToArray(), textures);
             original = model;
         }
         for (int i = 0; i < layers.Count; i++)

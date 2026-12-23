@@ -216,6 +216,10 @@ internal static class BlankMapChecks
             check(entities[anchor].OnTesselation(pool, null!) && meshes.Count == 0,
                 "Drawn paper must not render a second blank sheet beneath the native map layers.");
             blankParts[0].Drawing = null;
+            blankParts[0].Print = new PaperPrint("test", material, new TreeAttribute(), blankParts[0].Sheet.Forward, 0, 0);
+            check(entities[anchor].OnTesselation(pool, null!) && meshes.Count == 1,
+                "Printed fragments must keep a blank paper background around clipped map data.");
+            blankParts[0].Print = null;
         }
         else check(meshes.Count == 0,
             "A directly mounted map must render only its native terrain and marker layers.");

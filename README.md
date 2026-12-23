@@ -2,11 +2,11 @@
 
 [English](README_en.md) · [更新日志](CHANGELOG.md)
 
-Seraph Civilization Simulation（`vsscsmod`），版本 **1.0.10**。
+Seraph Civilization Simulation（`vsscsmod`），版本 **1.0.11**。
 
 适用于 Vintage Story 1.22.3–1.22.7。客户端和服务端均需安装。
 
-更新含 DLL 的模组后，请完全退出游戏再启动。客户端本次运行已加载 1.0.10 时，游戏内置下载器下载含 DLL 的模组后，再次进入世界会提示重启。首次升级或使用外部更新器时，请手动重启。
+更新含 DLL 的模组后，请完全退出游戏再启动。客户端本次运行已加载 1.0.11 时，游戏内置下载器下载含 DLL 的模组后，再次进入世界会提示重启。首次升级或使用外部更新器时，请手动重启。
 
 若进服时提示缺少 `vsscsmod.channel` 或 `VsscpLampItem`，请核对游戏目录的 `Mods`、存档数据目录的 `Mods` 和 `ModsByServer`，确保只启用与服务端一致的版本。`VsscpLampItem` 是 `vsscsmod.dll` 为 `FuelLampItem` 注册的兼容名称。
 

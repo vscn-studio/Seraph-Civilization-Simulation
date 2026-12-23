@@ -4,8 +4,8 @@ using Vintagestory.API.MathTools;
 
 namespace SeraphCivilizationSimulation;
 
-// Borrow the native hand model. Its terrain, waypoints and drawing already
-// include the saved mapRotation. Only orient the paper in the block face.
+// Request native map textures, then draw our own paper-sized mesh directly on
+// the wall. Immersive Maps' hand-held model is never used as mounted geometry.
 internal sealed class MountedMapRenderer : IRenderer
 {
     private readonly ICoreClientAPI api;
@@ -13,8 +13,7 @@ internal sealed class MountedMapRenderer : IRenderer
     private readonly ItemStack paper;
     private readonly float[] matrix;
     private readonly Vec3f origin;
-    private ItemRenderInfo info = new();
-    private readonly PrintMesh? crop;
+    private readonly PrintMesh surface;
     private bool disposed;
 
     public double RenderOrder => .5;
@@ -24,8 +23,10 @@ internal sealed class MountedMapRenderer : IRenderer
     {
         this.api = api;
         this.pos = pos;
-        if (print != null) crop = new PrintMesh(api, print, sheet, paper);
-        this.paper = crop?.Paper ?? paper;
+        print ??= new PaperPrint("mounted:" + ImmersiveMapCompatibility.Fingerprint(paper), paper.Item.LastCodePart(),
+            paper.Attributes.Clone(), sheet.Forward, 0, 0);
+        surface = new PrintMesh(api, print, sheet, paper);
+        this.paper = surface.Paper;
         matrix = ModelMatrix(sheet);
         origin = new Vec3f(matrix[12], matrix[13], matrix[14]);
         api.Event.RegisterRenderer(this, EnumRenderStage.Opaque, "vsscs-mounted-map");
@@ -62,14 +63,12 @@ internal sealed class MountedMapRenderer : IRenderer
         matrix[14] = (float)(pos.Z - camera.Z) + origin.Z;
         if (matrix[12] * matrix[8] + matrix[13] * matrix[9] + matrix[14] * matrix[10] >= 0) return;
 
-        info.ModelRef = null!;
+        var info = new ItemRenderInfo { ModelRef = null! };
+        // This only asks Immersive Maps to refresh its data textures. Its
+        // returned hand model is deliberately discarded.
         paper.Item.OnBeforeRender(api, paper, EnumItemRenderTarget.HandTp, ref info);
-        if (info.ModelRef is not { Disposed: false } model) return;
-        if (crop != null)
-        {
-            if (crop.Project(model) is not { } clipped) return;
-            model = clipped;
-        }
+        if (info.ModelRef is not { Disposed: false } dataModel
+            || surface.Project(dataModel) is not { Disposed: false } model) return;
         var render = api.Render;
         var previous = render.CurrentActiveShader;
         previous?.Stop();
@@ -97,6 +96,6 @@ internal sealed class MountedMapRenderer : IRenderer
         if (disposed) return;
         disposed = true;
         api.Event.UnregisterRenderer(this, EnumRenderStage.Opaque);
-        crop?.Dispose();
+        surface.Dispose();
     }
 }
