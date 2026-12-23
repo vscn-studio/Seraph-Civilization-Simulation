@@ -13,7 +13,9 @@ internal static class MapDrawingRendering
     private sealed class DrawingState
     {
         internal ItemStack Stack = null!;
-        internal string Signature = "";
+        internal byte[] Drawing = [];
+        internal string MarkerScales = "";
+        internal double IconScale, FontScale;
     }
     private static readonly ConditionalWeakTable<object, DrawingState> States = new();
     internal static void Install(Harmony harmony)
@@ -28,52 +30,72 @@ internal static class MapDrawingRendering
         Patch("MapRenderState", "SetWaypointData", nameof(Changed));
         Patch("MapPainter", "PaintWaypointLayer", nameof(Paint), true);
     }
-    private static void Attach(ItemStack stack, object __result) => States.GetOrCreateValue(__result).Stack = stack;
+    private static void Attach(ItemStack stack, object __result)
+    {
+        States.GetOrCreateValue(__result).Stack = stack;
+        PrintMesh.Observe(stack, __result);
+    }
     private static void Changed(object __instance, ref bool __result)
     {
         if (!States.TryGetValue(__instance, out var info)) return;
-        string signature = Convert.ToBase64String(info.Stack.Attributes.GetBytes(MapDrawingDocument.Attribute) ?? [])
-            + info.Stack.Attributes.GetString(MapMarkerScales.Attribute, "")
-            + GuiDialogMapSettings.Current.IconScale + ":" + GuiDialogMapSettings.Current.FontScale;
-        if (signature == info.Signature) return;
-        info.Signature = signature; __result = true;
+        var drawing = info.Stack.Attributes.GetBytes(MapDrawingDocument.Attribute) ?? [];
+        string scales = info.Stack.Attributes.GetString(MapMarkerScales.Attribute, "");
+        var settings = GuiDialogMapSettings.Current;
+        if (info.IconScale == settings.IconScale && info.FontScale == settings.FontScale
+            && info.MarkerScales == scales && drawing.AsSpan().SequenceEqual(info.Drawing)) return;
+        info.Drawing = drawing.ToArray();
+        info.MarkerScales = scales;
+        info.IconScale = settings.IconScale;
+        info.FontScale = settings.FontScale;
+        __result = true;
     }
+
+    // Project off-sheet pins onto the paper edge along their rotated bearing.
+    internal static bool PlaceMarker(ref double x, ref double z, double half, bool pinned)
+    {
+        double distance = Math.Max(Math.Abs(x), Math.Abs(z));
+        if (distance <= half) return true;
+        if (!pinned) return false;
+        double scale = half / distance;
+        x *= scale;
+        z *= scale;
+        return true;
+    }
+
     private static bool Paint(object __instance, object state, object template, int mapSize, int mapX, int mapZ, float rotation, long nowMs)
     {
         if (!States.TryGetValue(state, out var info)) return true;
+        // Keep the native painter for unmodified sheets, including its pin handling.
+        if (info.Drawing.Length == 0 && string.IsNullOrEmpty(info.MarkerScales) && info.IconScale == 1 && info.FontScale == 1) return true;
         var api = (ICoreClientAPI)__instance.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Single(f => typeof(ICoreClientAPI).IsAssignableFrom(f.FieldType)).GetValue(__instance)!;
         var glyphs = __instance.GetType().GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Single(f => f.FieldType.Name == "WaypointGlyphCache").GetValue(__instance);
-        var target = (FrameBufferRef)GroundMapCompatibility.Property(state, "WaypointFramebuffer")!;
-        var texture = (LoadedTexture)GroundMapCompatibility.Property(state, "WaypointTexture")!;
-        bool collage = GroundMapCompatibility.BorderlessStates.TryGetValue(state, out _);
-        var border = (LoadedTexture)GroundMapCompatibility.Property(template, "BorderTexture")!;
-        if (collage && GroundAtlasClient.Current is { } client) border = client.GetTransparent(border.Width, border.Height);
+        var target = (FrameBufferRef)ImmersiveMapCompatibility.Property(state, "WaypointFramebuffer")!;
+        var texture = (LoadedTexture)ImmersiveMapCompatibility.Property(state, "WaypointTexture")!;
+        var border = (LoadedTexture)ImmersiveMapCompatibility.Property(template, "BorderTexture")!;
         api.Render.RenderTextureIntoFrameBuffer(0, border, 0, 0, border.Width, border.Height, target, 0, 0, -1);
         api.Render.GlToggleBlend(true);
         double blocks = 96 * (mapSize - 2), ratio = texture.Width / blocks;
-        if (!collage)
+        double cos = Math.Cos(rotation), sin = Math.Sin(rotation);
+        var scales = MapMarkerScales.Read(info.Stack);
+        foreach (object marker in ((IDictionary)ImmersiveMapCompatibility.Property(state, "Waypoints")!).Values)
         {
-            var scales = MapMarkerScales.Read(info.Stack);
-            foreach (object marker in ((IDictionary)GroundMapCompatibility.Property(state, "Waypoints")!).Values)
+            object V(string n) => ImmersiveMapCompatibility.Property(marker, n)!;
+            double dx = Convert.ToDouble(V("X")) - mapX, dz = Convert.ToDouble(V("Z")) - mapZ;
+            double x = cos * dx + sin * dz;
+            double z = -sin * dx + cos * dz;
+            if (!PlaceMarker(ref x, ref z, blocks / 2, (bool)V("Pinned"))) continue;
+            if (glyphs == null) continue;
+            var icon = (LoadedTexture?)AccessTools.Method(glyphs.GetType(), "GetIcon", [typeof(string), typeof(int)]).Invoke(glyphs, [V("Icon"), V("Color")]);
+            if (icon == null) continue;
+            double scale = GuiDialogMapSettings.Current.IconScale * scales.GetValueOrDefault((string)V("Id"), 1);
+            double width = icon.Width * scale, height = icon.Height * scale;
+            double px = texture.Width / 2d + x * ratio, py = texture.Height / 2d + z * ratio;
+            Blit(api, icon, target, px - width / 2, py - height / 2, scale);
+            if (!string.IsNullOrWhiteSpace((string)V("Name")))
             {
-                object V(string n) => GroundMapCompatibility.Property(marker, n)!;
-                double dx = Convert.ToDouble(V("X")) - mapX, dz = Convert.ToDouble(V("Z")) - mapZ;
-                double x = Math.Cos(rotation) * dx + Math.Sin(rotation) * dz;
-                double z = -Math.Sin(rotation) * dx + Math.Cos(rotation) * dz;
-                if (Math.Abs(x) > blocks / 2 || Math.Abs(z) > blocks / 2) continue;
-                if (glyphs == null) continue;
-                var icon = (LoadedTexture?)AccessTools.Method(glyphs.GetType(), "GetIcon", [typeof(string), typeof(int)]).Invoke(glyphs, [V("Icon"), V("Color")]);
-                if (icon == null) continue;
-                double scale = GuiDialogMapSettings.Current.IconScale * scales.GetValueOrDefault((string)V("Id"), 1);
-                double width = icon.Width * scale, height = icon.Height * scale;
-                double px = texture.Width / 2d + x * ratio, py = texture.Height / 2d + z * ratio;
-                Blit(api, icon, target, px - width / 2, py - height / 2, scale);
-                if (!string.IsNullOrWhiteSpace((string)V("Name")))
-                {
-                    var label = (LoadedTexture)GroundMapCompatibility.Call(glyphs, "GetLabel", V("Name"), nowMs)!;
-                    double font = GuiDialogMapSettings.Current.FontScale;
-                    Blit(api, label, target, px - label.Width * font / 2, py + height / 6, font);
-                }
+                var label = (LoadedTexture)ImmersiveMapCompatibility.Call(glyphs, "GetLabel", V("Name"), nowMs)!;
+                double font = GuiDialogMapSettings.Current.FontScale;
+                Blit(api, label, target, px - label.Width * font / 2, py + height / 6, font);
             }
         }
         if (RecordedPaperMap.Describe(info.Stack) is { } map && info.Stack.Attributes.HasAttribute(MapDrawingDocument.Attribute))
@@ -85,8 +107,8 @@ internal static class MapDrawingRendering
                 using (var ctx = new Context(surface))
                 {
                     double dx = map.CenterX - mapX, dz = map.CenterZ - mapZ;
-                    ctx.Translate(texture.Width / 2d + (Math.Cos(rotation) * dx + Math.Sin(rotation) * dz) * ratio,
-                        texture.Height / 2d + (-Math.Sin(rotation) * dx + Math.Cos(rotation) * dz) * ratio);
+                    ctx.Translate(texture.Width / 2d + (cos * dx + sin * dz) * ratio,
+                        texture.Height / 2d + (-sin * dx + cos * dz) * ratio);
                     ctx.Rotate(map.Rotation - rotation); ctx.Scale(ratio, ratio); ctx.Translate(-map.MapWidth / 2d, -map.MapWidth / 2d);
                     Draw(ctx, doc, new(map), map.MapWidth, map.MapWidth);
                 }
@@ -102,7 +124,7 @@ internal static class MapDrawingRendering
         api.Render.BindTexture2d(texture.TextureId); api.Render.GlGenerateTex2DMipmaps();
         return false;
     }
-    internal static void Blit(ICoreClientAPI api, LoadedTexture source, FrameBufferRef target, double x, double y, double scale)
+    private static void Blit(ICoreClientAPI api, LoadedTexture source, FrameBufferRef target, double x, double y, double scale)
     {
         // The native blitter uses texture dimensions for both UVs and destination size.
         // Temporarily changing only metadata scales the complete texture, without copying GPU data.

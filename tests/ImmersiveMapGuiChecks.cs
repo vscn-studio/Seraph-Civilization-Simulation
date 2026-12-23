@@ -70,8 +70,8 @@ internal static class ImmersiveMapGuiChecks
         var container = dialog.SingleComposer.GetContainer("scroll-content");
         check(copy.Enabled && paste.Enabled && copy.Bounds.renderY < container.Bounds.renderY && paste.Bounds.renderY == copy.Bounds.renderY,
             "Copy and paste must compose as two enabled buttons above the native marker list.");
-        check(!container.Elements.OfType<GuiElementSwitch>().Any() && container.Elements.OfType<GuiElementDynamicText>().Count() == 1,
-            "The native marker list must retain descriptions while removing pin switches.");
+        check(container.Elements.OfType<GuiElementSwitch>().Single().Enabled && container.Elements.OfType<GuiElementDynamicText>().Count() == 1,
+            "The native marker list must retain descriptions and native pin switches.");
         var text = container.Elements.OfType<GuiElementDynamicText>().Single();
         string description = text.GetText();
         check(description == "Home", "The actual row must contain exactly one name, without coordinates, latitude, longitude or distance.");
@@ -107,8 +107,8 @@ internal static class ImmersiveMapGuiChecks
         {
             var sheetInfo = new System.Text.StringBuilder("existing text<br>");
             item.GetHeldItemInfo(slot, sheetInfo, world, debug);
-            check(sheetInfo.ToString() == "existing text<br>",
-                "Single paper sheets must not append location, angular seconds or debug positions to existing tooltip text.");
+            check(sheetInfo.ToString() == "existing text<br>" + Vintagestory.API.Config.Lang.Get("vsscsmod:ui.map-mount-help") + "<br>",
+                "Only the mounting controls may be appended to existing text, without location, angles or debug positions.");
         }
         stack.Attributes.SetString("mapName", "Survey");
         stack.Attributes.SetString("mapLockedBy", "owner");
@@ -132,55 +132,36 @@ internal static class ImmersiveMapGuiChecks
             AccessTools.Method(editor.GetType(), "OnIconSelected").Invoke(editor, [1]);
             AccessTools.Method(editor.GetType(), "OnColorSelected").Invoke(editor, [0]);
             AccessTools.Method(editor.GetType(), "OnSave").Invoke(editor, null);
-            var saved = saves.Last(); var savedMarker = GroundMapCompatibility.Property(saved, "Waypoint")!;
-            check((bool)GroundMapCompatibility.Property(saved, "IsNew")! == isNew
-                && (int)GroundMapCompatibility.Property(savedMarker, "X")! == 123
-                && (int)GroundMapCompatibility.Property(savedMarker, "Z")! == 456
-                && (string)GroundMapCompatibility.Property(savedMarker, "Name")! == "Renamed"
-                && (string)GroundMapCompatibility.Property(savedMarker, "Icon")! == "star",
+            var saved = saves.Last(); var savedMarker = ImmersiveMapCompatibility.Property(saved, "Waypoint")!;
+            check((bool)ImmersiveMapCompatibility.Property(saved, "IsNew")! == isNew
+                && (int)ImmersiveMapCompatibility.Property(savedMarker, "X")! == 123
+                && (int)ImmersiveMapCompatibility.Property(savedMarker, "Z")! == 456
+                && (string)ImmersiveMapCompatibility.Property(savedMarker, "Name")! == "Renamed"
+                && (string)ImmersiveMapCompatibility.Property(savedMarker, "Icon")! == "star",
                 "Saving a new or edited marker must retain its location and apply name/icon changes.");
         }
-        var otherSheet = stack.Clone(); otherSheet.Attributes.SetInt("mapPositionX", 267);
-        var atlas = new ItemStack(GroundMapData.Sew([stack, otherSheet]).ToBytes());
-        atlas.ResolveBlockOrItem(world); slot.Itemstack = atlas; Compose();
-        check(dialog.SingleComposer.GetContainer("scroll-content").Elements.OfType<GuiElementDynamicText>().Single().GetText() == "Home",
-            "Atlas marker rows must apply the same name-only restriction as small maps.");
-        var info = new System.Text.StringBuilder();
-        item.GetHeldItemInfo(slot, info, world, true);
-        check(!info.ToString().Contains("123") && !info.ToString().Contains("456") && !info.ToString().Contains("Position:") && !info.ToString().Contains("Rotation:"),
-            "Atlas tooltips must not expose first-sheet coordinates or native debug marker positions.");
+        offhand.Itemstack = null;
+        var outside = ImmersiveMapCompatibility.Read(stack);
+        AccessTools.Property(marker.GetType(), "X").SetValue(outside["home"], 99999);
+        ImmersiveMapCompatibility.Write(stack, outside);
+        stack.Attributes.SetString("mapLockedBy", "other");
+        Compose();
         var pin = dialog.SingleComposer.GetContainer("scroll-content").Elements.OfType<GuiElementSwitch>().Single();
-        check(pin.Enabled, "A deserialized atlas must expose an enabled pin switch before rendering resolves its nested sheets.");
+        check(pin.Enabled, "Native pins must be available outside the sheet, even on locked maps without a pencil.");
         int pinX = (int)(pin.Bounds.renderX + pin.Bounds.OuterWidth / 2), pinY = (int)(pin.Bounds.renderY + pin.Bounds.OuterHeight / 2);
         dialog.OnMouseDown(new MouseEvent(pinX, pinY, EnumMouseButton.Left, 0));
         dialog.OnMouseUp(new MouseEvent(pinX, pinY, EnumMouseButton.Left, 0));
-        check(pins.Count == 1 && (int)GroundMapCompatibility.Property(pins[0], "HotbarSlot")! == 2
-            && (bool)GroundMapCompatibility.Property(pins[0], "Pinned")!,
-            "A full dialog mouse click must send the native pin-on request for the deserialized held atlas.");
-        var synchronized = ImmersiveMapCompatibility.Read(atlas);
+        check(pins.Count == 1 && (int)ImmersiveMapCompatibility.Property(pins[0], "HotbarSlot")! == 2
+            && (bool)ImmersiveMapCompatibility.Property(pins[0], "Pinned")!,
+            "A full dialog mouse click must send the native pin-on request for the held paper map.");
+        var synchronized = ImmersiveMapCompatibility.Read(stack);
         AccessTools.Property(marker.GetType(), "Pinned").SetValue(synchronized["home"], true);
-        ImmersiveMapCompatibility.Write(atlas, synchronized); Compose();
+        ImmersiveMapCompatibility.Write(stack, synchronized); Compose();
         pin = dialog.SingleComposer.GetContainer("scroll-content").Elements.OfType<GuiElementSwitch>().Single();
-        check(pin.On, "Server-synchronized pinned state must survive writing an atlas whose nested sheets remain unresolved.");
+        check(pin.On, "Server-synchronized pinned state must survive reopening the map.");
         dialog.OnMouseDown(new MouseEvent(pinX, pinY, EnumMouseButton.Left, 0));
         dialog.OnMouseUp(new MouseEvent(pinX, pinY, EnumMouseButton.Left, 0));
-        check(pins.Count == 2 && !(bool)GroundMapCompatibility.Property(pins[1], "Pinned")!,
+        check(pins.Count == 2 && !(bool)ImmersiveMapCompatibility.Property(pins[1], "Pinned")!,
             "The same full dialog mouse path must also allow unpinning after synchronization.");
-        foreach (string owner in new[] { "owner", "other" })
-        {
-            atlas.Attributes.SetString("mapLockedBy", owner); Compose();
-            check(!dialog.SingleComposer.GetContainer("scroll-content").Elements.OfType<GuiElementSwitch>().Single().Enabled,
-                "A locked atlas must disable pin changes even for its owner.");
-        }
-        atlas.Attributes.RemoveAttribute("mapLockedBy");
-        var outside = ImmersiveMapCompatibility.Read(atlas);
-        AccessTools.Property(marker.GetType(), "X").SetValue(outside.Values.Cast<object>().Single(), 99999);
-        ImmersiveMapCompatibility.Write(atlas, outside); Compose();
-        check(!dialog.SingleComposer.GetContainer("scroll-content").Elements.OfType<GuiElementSwitch>().Single().Enabled,
-            "Out-of-range atlas rows must retain a visible disabled pin switch.");
-        AccessTools.Property(marker.GetType(), "X").SetValue(outside.Values.Cast<object>().Single(), 411);
-        ImmersiveMapCompatibility.Write(atlas, outside); Compose();
-        check(dialog.SingleComposer.GetContainer("scroll-content").Elements.OfType<GuiElementSwitch>().Single().Enabled,
-            "A marker exactly on the outer recorded edge must still have an enabled pin switch.");
     }
 }

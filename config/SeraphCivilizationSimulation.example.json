@@ -1,8 +1,5 @@
 {
   "DisableVintageCanvasArtistClass": true,
-  "PaperMaps": {
-    "MaxSheets": 49
-  },
   "ModPolicy": {
     "Enabled": true,
     "Mode": "Whitelist",
@@ -29,7 +26,6 @@
   },
   "Territory": {
     "BoundaryDisplayEnabled": true,
-    "HarvestTasksEnabled": true,
     "CenterCooldownMinutes": 60,
     "FirstOutpostMembers": 4,
     "SecondOutpostMembers": 6,

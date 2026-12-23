@@ -46,10 +46,10 @@ internal static class MapDrawingFaces
         if (stroke.Count < 2) throw new InvalidDataException("A stroke needs two points.");
         int oldCount = Extract(width, height, existing).Count;
         var combined = existing.Append(stroke).ToArray();
-        if (Extract(width, height, combined).Count <= oldCount) throw new InvalidDataException("The stroke does not close an area.");
+        var enclosed = Extract(width, height, combined);
+        if (enclosed.Count <= oldCount) throw new InvalidDataException("The stroke does not close an area.");
         // A dangling line inside a face touches the same region on both sides.
         // Retain only cells separating distinct flood-filled regions.
-        var enclosed = Extract(width, height, combined);
         var regions = new Dictionary<Point, int>();
         for (int i = 0; i < enclosed.Count; i++)
             foreach (var p in enclosed[i]) regions[p] = i + 1;
@@ -153,7 +153,7 @@ internal static class MapDrawingFaces
             {
                 int index = queue.Dequeue(), x = index % stride, z = index / stride;
                 if (x == 0 || z == 0 || x == stride - 1 || z == rows - 1) exterior = true;
-                else face.Add(new(x - 1, z - 1));
+                else if (!exterior) face.Add(new(x - 1, z - 1));
                 void Visit(int nx, int nz)
                 {
                     if (nx < 0 || nx >= stride || nz < 0 || nz >= rows) return;

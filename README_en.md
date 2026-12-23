@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md)
 
-Seraph Civilization Simulation (`vsscsmod`), version **1.0.8**.
+Seraph Civilization Simulation (`vsscsmod`), version **1.0.9**.
 
 Supports Vintage Story 1.22.3–1.22.7. Install on both the client and server.
 
-Exit the game completely and restart after updating mods containing DLLs. Once 1.0.8 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
+Exit the game completely and restart after updating mods containing DLLs. Once 1.0.9 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
 
 If joining fails with a missing `vsscsmod.channel` or `VsscpLampItem`, check the game's `Mods` directory and the data directory's `Mods` and `ModsByServer` folders. Enable only the version matching the server. `vsscsmod.dll` registers `VsscpLampItem` as the compatibility name for `FuelLampItem`.
 
@@ -17,7 +17,7 @@ If joining fails with a missing `vsscsmod.channel` or `VsscpLampItem`, check the
 - Lives and reincarnation: limited lives, respawn protection, return to a tribe, and reincarnation rules.
 - Tribe management: creation, invitations, member permissions, and leadership transfers. After a leader has been offline for more than 7 real days, leadership passes to the living member with the most online time over the last 7 days. If no active member is available, the leader remains unchanged.
 - Territory protection: a fixed 16×16 core by default, extending 10 blocks downward and without an upper height limit. No main hall is required, and membership does not expand the core. Includes building reinforcement, recovery, and fire protection.
-- Paper maps: Immersive Maps compatibility, map assembly, freehand closed regions, intersecting region detection, region names and colors, list editing and deletion, and territory name notifications on entry.
+- Paper maps: Immersive Maps compatibility, waypoint pinning, freehand closed regions, intersecting region detection, region names and colors, list editing and deletion, and territory name notifications on entry.
 - Custom territories: a leader can set a drawn closed region as the actual protected territory if it contains the original 16×16 core. Ordinary drawings are saved on the current paper map and can be shared with it.
 - Map display: global text and icon scaling, individual marker icon scaling, and hidden coordinates and other geographic details in map interfaces.
 - Player trading: offers, barter, and mixed payments. Trade history is stored only on the server.
@@ -39,34 +39,26 @@ With Candela installed, wooden lanterns, porcelain oil lamps, ship lanterns, ill
 | Hold Tab | Show yourself and online tribe members; release to hide |
 | Ctrl+Tab | Show chat history |
 | Aim at a player with an offer within 5 blocks, then press Ctrl+T | Open the trade window |
+| Map window → Switch next to a waypoint | Pin or unpin a waypoint, even on a locked map. Off-sheet pins appear along the edge in their direction. |
 | Map window → Draw Region | Hold a charcoal pencil in the offhand and draw a closed region with the left mouse button |
 | Map window → Settings | Adjust map text and marker icon scaling |
 | Civilization Core → Administrator Settings | View, save, reload, reset, or refresh configuration; administrators only |
 
-## Task HUD
+## Paper maps
 
-The task panel sits below HUD Clock and its storm warning. If there is too little room below, it moves to the right and uses icons and progress alone in narrow spaces. Moving or closing the clock frees the top-left corner. The client checks placement periodically only while tasks are visible and reuses the existing UI when only its position changes.
+With Immersive Maps installed, the original 3×3 recipes produce blank papyrus and parchment maps. Holding a map no longer records a location automatically.
 
-Live harvest tasks are enabled by default. While a tribe member is online, the server checks loaded farmland in the territory about once a second. Ripe crops, including those already mature at login, automatically appear in the top-left HUD for all online members. Each row shows the produce model, task name and shared progress. Unloaded chunks retain their last known counts until they load again.
+- **Draw** by holding the blank map in your main hand and a charcoal pencil in your off hand. Right-click to record your current location and spend one point of pencil durability. The result works like a regular map.
+- **Attach** a blank or drawn ordinary map by holding it in your main hand and pressing **Ctrl + right-click** on any block face. This also works while holding a pencil without redrawing the map. The targeted voxel marks the top left corner. Papyrus covers 12×12 voxels and parchment covers 16×16. You need building permission across the footprint. Sheets cannot overlap.
+- **Orientation** stays as it was in your hand, including terrain, waypoints and drawn regions. Wall maps face out. Floor and ceiling maps follow your heading at placement. Maps stay fixed without aligning to north or turning with the viewer.
+- **Join sheets** by holding a blank and pressing **Ctrl + right-click** near the edge of mounted blank paper. Sheets sharing an edge on the same plane join automatically. You can add blanks beside previously printed sheets.
+- **Copy** an unlocked, drawn ordinary map with a charcoal pencil in your off hand. Aim at mounted blank paper and press **Shift + right-click**. The crosshair marks the center. A papyrus original spans 12 voxels and a parchment original spans 16. The map keeps its angle and markers. Ink outside the paper is clipped. Added sheets stay blank until you copy again.
+- **Pencil wear** costs one durability per affected sheet per copy. A sheet spanning several blocks counts once. Reprinting replaces the previous image on each touched sheet. Insufficient durability or missing build access cancels the entire copy. Directly mounted originals cannot be overwritten.
+- **Take down** the map with **Ctrl + left-click** on any part. In survival, a printed sheet retains its material and carries the latest complete map data. Unused sheets stay blank. Each sheet returns to your inventory or drops at your feet if your inventory is full. A plain left-click leaves it in place. Removing the block supporting the top left corner drops the sheet.
 
-Each crop has its own count. Eight ripe carrots show `0/8`. If a teammate harvests three, progress changes to `3/8`. Two more ripening bring it to `3/10`. Each mature plant harvested in survival counts once, including each plant in a scythe sweep. Wild crops, immature plants and blocked attempts do not count. Crop loss and creative removal only reduce the number left to harvest. The row disappears when the field is clear and starts at zero the next time the crop ripens.
+## Recovering old maps
 
-Set `Territory.HarvestTasksEnabled` to `false` on the server to disable live harvest tasks. A legacy `HarvestTaskTarget` of zero keeps them disabled. All other legacy values enable the live count.
-
-### Integration for other mods
-
-Reference `vsscsmod.dll` and import `SeraphCivilizationSimulation`. Use the server main thread. The calls below represent separate events. Providers save their own progress and register it again on player login.
-
-```csharp
-ITaskHud hud = sapi.ModLoader.GetModSystem<VscnCivilizationModSystem>().Tasks;
-hud.RegisterTask(player, "mybuild:firewood", "Gather firewood", "game:firewood", target: 32, progress: 0);
-hud.UpdateTask(player, "mybuild:firewood", 12);
-hud.CompleteTask(player, "mybuild:firewood");
-// On cancellation
-hud.RemoveTask(player, "mybuild:firewood");
-```
-
-Use a unique mod-prefixed ID per player and an item or block asset code. The prefix `vsscsmod:harvest/` is reserved. Updates set absolute progress. Reaching the target completes the task. Methods return whether the display state changed. The HUD shows up to six recently updated rows, adjusts to smaller screens and hides when empty.
+Version 1.0.9 removes ground layouts and stitched maps. Keep Immersive Maps installed and break an existing map bundle to recover its contents. To separate a stitched map, unlock it, hold it in your main hand and press Ctrl + right-click. Each original sheet keeps the current waypoints. Extra sheets drop at your feet if your inventory is full.
 
 ## Commands
 
@@ -140,7 +132,6 @@ Legacy `VscnCivilizationSimulation.json` and `VscnCivilizationLoreRestrictions.j
 | `Territory.ReinforcementRecoveryDelaySeconds` | `600` | Delay before recovery begins after damage, in seconds |
 | `TribeAuthorization.Enabled` / `ConstructionEnabled` / `BenefitsEnabled` | All `true` | Tribe authorization, construction permissions, and benefit permissions |
 | `BuildingProtection.Enabled` | `true` | Building fire protection; material burn times and related settings are in the same section |
-| `PaperMaps.MaxSheets` | `49` | Maximum number of paper map sheets that can be joined, from `2` to `256` |
 | `Roster.HeaderSvg` | Built-in SVG | Online member list header image; an empty string hides it |
 | `DisableVintageCanvasArtistClass` | `true` | Disable the Vintage Canvas artist class; requires a restart after changes |
 

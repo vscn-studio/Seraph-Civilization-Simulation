@@ -1,6 +1,24 @@
 # 更新日志 / Changelog
 
-本文记录 1.0.0 至 1.0.8 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.8 使用首次本地打包日期。
+本文记录 1.0.0 至 1.0.9 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.9 使用首次本地打包日期。
+
+## 1.0.9 — 2026-12-23
+
+**中文**
+- 移除左上角任务栏、收割统计和 `ITaskHud` 接口。交易任务保留。客户端和服务端需同时升级。
+- 移除地面拼图与缝合大地图。打破旧地图包可取回内容。手持已解锁的旧大地图按 Ctrl＋右键可拆回原图。
+- 恢复 Immersive Maps 的标点固定开关和图外方向显示。减少纸图重绘检查和区域识别的内存分配。
+- Immersive Maps 的纸莎草和羊皮纸配方改为产出空白地图。必须副手持木炭笔才能首次绘制。
+- 空白地图和已绘制地图可用 Ctrl＋右键贴附、Ctrl＋左键取下。相邻空白纸自动拼接。
+- 副手持木炭笔时，Shift＋右键以准心为中心复制手持地图。图面保持原尺寸和方向，按实际覆盖纸张数扣耐久。补纸后需重新绘制，取下复制过的纸可获得已绘制地图。
+
+**English**
+- Removed the top-left task HUD, harvest tracking and the `ITaskHud` API. Trading tasks remain available. Update clients and servers together.
+- Removed ground layouts and stitched maps. Break an old map bundle to retrieve its contents. Hold an unlocked stitched map and press Ctrl + right-click to recover the original sheets.
+- Restored Immersive Maps pin switches and off-sheet directions. Reduced allocations during map refresh checks and region detection.
+- Immersive Maps papyrus and parchment recipes now produce blank maps. A charcoal pencil in the off hand is required for the first drawing.
+- Attach blank and drawn maps with Ctrl + right-click and take them down with Ctrl + left-click. Adjacent blank sheets join automatically.
+- With a charcoal pencil in the off hand, Shift + right-click copies the held map centered on the crosshair. The original size and orientation are preserved. Pencil wear is charged per covered sheet. Added paper stays blank until copied again. Taking down a printed sheet returns a drawn map.
 
 ## 1.0.8 — 2026-12-19
 
@@ -107,7 +125,7 @@
 <details>
 <summary>版本时间记录 / Version timestamps</summary>
 
-1.0.0 至 1.0.5 的发布时间取自 [Vintage Story ModDB](https://mods.vintagestory.at/scsmod)，按 UTC 解读 [API](https://mods.vintagestory.at/api/mod/vsscsmod) 的 `created` 字段。1.0.6 至 1.0.8 记录首次本地打包时间。
+1.0.0 至 1.0.5 的发布时间取自 [Vintage Story ModDB](https://mods.vintagestory.at/scsmod)，按 UTC 解读 [API](https://mods.vintagestory.at/api/mod/vsscsmod) 的 `created` 字段。1.0.6 至 1.0.9 记录首次本地打包时间。
 
 For 1.0.0–1.0.5, the timestamps use the ModDB release field `created`, interpreted as UTC. Versions 1.0.6–1.0.8 record the first local build.
 

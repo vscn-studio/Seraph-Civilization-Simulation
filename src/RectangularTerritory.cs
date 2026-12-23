@@ -67,7 +67,6 @@ public sealed class TerritoryNamedArea
 
 public sealed class RectangularTerritorySite
 {
-    [JsonProperty] internal Dictionary<string, HarvestBatch> HarvestBatches { get; set; } = [];
     public List<TerritoryNamedArea> NamedAreas { get; set; } = [];
     public string Id { get; set; } = "main";
     public int Dimension { get; set; }

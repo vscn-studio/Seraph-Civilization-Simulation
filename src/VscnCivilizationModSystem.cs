@@ -50,8 +50,10 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         if (api.ModLoader.IsModEnabled("vscncivilizationsimulation"))
             throw new InvalidOperationException("Seraph Civilization Simulation cannot run alongside VSCN Civilization Simulation. Remove the old mod.");
         api.RegisterItemClass("VscnCivilizationCore", typeof(ItemCivilizationCore));
-        api.RegisterBlockClass("VscnGroundMap", typeof(BlockGroundMap));
-        api.RegisterBlockEntityClass("VscnGroundMap", typeof(BlockEntityGroundMap));
+        api.RegisterItemClass("VsscsBlankMap", typeof(ItemBlankMap));
+        api.RegisterBlockClass("VsscsMountedMap", typeof(BlockMountedMap));
+        api.RegisterBlockEntityClass("VsscsMountedMap", typeof(BlockEntityMountedMap));
+        api.RegisterBlockEntityClass("VscnGroundMap", typeof(LegacyMapBundle));
         api.RegisterEntityBehaviorClass("vscncs.respawn", typeof(VscnRespawnBehavior));
         api.RegisterEntityBehaviorClass("vscncs.bearblockbreak", typeof(BearBlockBreakingBehavior));
         if (api.World is Vintagestory.Common.GameMain game)
@@ -62,13 +64,11 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
             .RegisterMessageType<TribeReinforcementRequest>().RegisterMessageType<TribeReinforcementPacket>()
             .RegisterMessageType<ModReportRequest>().RegisterMessageType<LivesResetPacket>()
             .RegisterMessageType<CivilizationRequestPacket>().RegisterMessageType<CivilizationSnapshotPacket>()
-            .RegisterMessageType<StatusCopyPacket>().RegisterMessageType<MapMarkerClipboardRequest>().RegisterMessageType<MapDrawingSaveRequest>().RegisterMessageType<MapMarkerScaleRequest>().RegisterMessageType<MapEditResult>().RegisterMessageType<GroundMapTakeRequest>()
-            .RegisterMessageType<GroundMapPlaceRequest>()
+            .RegisterMessageType<StatusCopyPacket>().RegisterMessageType<MapMarkerClipboardRequest>().RegisterMessageType<MapDrawingSaveRequest>().RegisterMessageType<MapMarkerScaleRequest>().RegisterMessageType<MapEditResult>()
             .RegisterMessageType<EconomyRequest>().RegisterMessageType<EconomySnapshot>().RegisterMessageType<EconomyTradeView>()
             .RegisterMessageType<EconomyCatalogPacket>()
             .RegisterMessageType<ServerAnnouncementPacket>().RegisterMessageType<TribeRosterPacket>()
-            .RegisterMessageType<AdminSettingsRequest>().RegisterMessageType<AdminSettingsPacket>().RegisterMessageType<TerritoryDiscoveryPacket>()
-            .RegisterMessageType<TaskHudPacket>();
+            .RegisterMessageType<AdminSettingsRequest>().RegisterMessageType<AdminSettingsPacket>().RegisterMessageType<TerritoryDiscoveryPacket>();
         if (api.ModLoader.IsModEnabled("coinage")) coinageEconomy = new CoinageEconomyCompatibility(api);
         if (api.ModLoader.IsModEnabled("immersivemaps"))
         {
@@ -115,8 +115,6 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
             .SetMessageHandler<MapMarkerClipboardRequest>(OnMapMarkerClipboard)
             .SetMessageHandler<MapDrawingSaveRequest>(OnMapDrawingSave)
             .SetMessageHandler<MapMarkerScaleRequest>(OnMapMarkerScale)
-            .SetMessageHandler<GroundMapTakeRequest>(OnGroundMapTake)
-            .SetMessageHandler<GroundMapPlaceRequest>(OnGroundMapPlace)
             .SetMessageHandler<EconomyRequest>(OnEconomyRequest)
             .SetMessageHandler<GuidanceDecision>(OnGuidanceDecision);
         channel.SetMessageHandler<TribeReinforcementRequest>(OnTribeReinforcementRequest);
@@ -143,7 +141,6 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         InstallSleepInteractionRestrictions();
         InstallRespawnIntegration();
         StartGuidance();
-        StartTaskHud();
     }
 
     private void InstallRespawnIntegration()
@@ -474,7 +471,6 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         WatchEconomyInventory(player); economyCatalogReaders[player.PlayerUID] = 0; InvalidateEconomyViews();
         SyncSleepInteractionSetting(player);
         readyPlayers.Add(player.PlayerUID);
-        nextHarvestScan = 0;
         NotifyPendingAuthorizations(player);
         AttachBehavior(player.Entity);
         if (config.ModPolicy.Enabled)
@@ -512,7 +508,6 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
         ReturnLegacyMaps(player);
         DisconnectEconomy(player.PlayerUID);
         readyPlayers.Remove(player.PlayerUID);
-        taskBoards.Remove(player.PlayerUID);
         verifiedPlayers.Remove(player.PlayerUID);
         pendingReports.Remove(player.PlayerUID);
         RemovePendingTribeActions(player.PlayerUID);
@@ -676,8 +671,6 @@ public sealed partial class VscnCivilizationModSystem : ModSystem
 
     public override void Dispose()
     {
-        if (taskListener != 0) sapi?.Event.UnregisterGameTickListener(taskListener);
-        taskBoards.Clear();
         if (successionListener != 0) sapi?.Event.UnregisterGameTickListener(successionListener);
         activityTicks.Clear();
         StopBuildingTerritories();

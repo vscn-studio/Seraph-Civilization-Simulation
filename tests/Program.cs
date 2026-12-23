@@ -18,8 +18,7 @@ LampRegistrationChecks.Run(Check);
 if (args.Contains("--lampfuel-only")) return;
 ConfigMigrationChecks.Run(Check);
 MapDrawingFacesChecks.Run(Check);
-TaskHudChecks.Run(Check);
-if (args.Contains("--tasks-only")) { Console.WriteLine($"PASS: {checks} checks including task providers and harvesting."); return; }
+BlankMapChecks.Placement(Check);
 if (args.Contains("--management-only"))
 {
     CivilizationManagementChecks.Run(Check);
@@ -100,13 +99,14 @@ if (args.Contains("--clientlogs-only"))
     return;
 }
 
-if (args.Contains("--ground-maps-only"))
+if (args.Contains("--maps-only") || args.Contains("--ground-maps-only"))
 {
+    LegacyMapRetirementChecks.Run(Check);
     Vintagestory.API.Config.Lang.AvailableLanguages["en"] = Proxy.Make<Vintagestory.API.Config.ITranslationService>((m, a) => m.Name.StartsWith("Get") ? a?[0] : null);
     Vintagestory.API.Config.Lang.ChangeLanguage("en");
     PaperMapCompatibilityChecks.Run(Environment.GetEnvironmentVariable("VSCN_IMMERSIVEMAPS_ZIP")
         ?? throw new InvalidOperationException("Set VSCN_IMMERSIVEMAPS_ZIP to the installed package."), Check);
-    Console.WriteLine($"PASS: {checks} native paper map and ground atlas checks.");
+    Console.WriteLine($"PASS: {checks} native paper map and marker checks.");
     return;
 }
 
@@ -780,7 +780,7 @@ foreach (string file in new[] { "en.json", "zh-cn.json" })
 }
 StatusCopyChecks.Run(Check);
 var modInfo = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText("modinfo.json"));
-Check((string?)modInfo["modid"] == "vsscsmod" && (string?)modInfo["version"] == "1.0.8", "Package identity must match the standalone mod.");
+Check((string?)modInfo["modid"] == "vsscsmod" && (string?)modInfo["version"] == "1.0.9", "Package identity must match the standalone mod.");
 foreach (string domain in new[] { "vsscsmod", "vscncivilizationsimulation" })
     foreach (string file in new[] { "blocktypes/groundmaps.json", "shapes/block/groundmaps.json" })
         Check(File.Exists(Path.Combine("assets", domain, file)), $"Missing ground map compatibility resource: {domain}/{file}");

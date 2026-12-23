@@ -67,7 +67,7 @@ internal static class ImmersiveMapMarkerChecks
         check(MapDrawingDocument.Read(source, shape).Lines.Count == 1, "The server must save a validated drawing on the held map.");
         source.Attributes.RemoveAttribute(MapDrawingDocument.Attribute); offhand.Itemstack = null;
         IDictionary Read(ItemStack sheet) => (IDictionary)Integration("Read", sheet)!;
-        check(!(bool)AccessTools.Property(Native("Waypoints.Waypoint"), "Pinned").GetValue(Read(source)["source"])!, "Saving markers must clear forged pinned values.");
+        check((bool)AccessTools.Property(Native("Waypoints.Waypoint"), "Pinned").GetValue(Read(source)["source"])!, "Saving must preserve native pins.");
         Request("copy"); slot.Itemstack = target; offhand.Itemstack = new ItemStack(pencil); Request("paste");
         check(syncs == 0 && Read(target).Count == 1, "Copy without an offhand pencil must not populate the clipboard.");
         slot.Itemstack = source; offhand.Itemstack = new ItemStack(new Item { Code = new AssetLocation("game:stick"), ItemId = 103 });
@@ -84,9 +84,10 @@ internal static class ImmersiveMapMarkerChecks
             "Copy/paste must merge server-owned markers and use the real native map synchronization packet.");
         var copied = pasted["source"]!;
         check((string)AccessTools.Property(copied.GetType(), "Notes").GetValue(copied)! == "Saved notes"
+            && ImmersiveMapCompatibility.Property(copied, "Pinned") is true
             && (int)AccessTools.Property(copied.GetType(), "X").GetValue(copied)! == 123
             && (string)AccessTools.Property(copied.GetType(), "Icon").GetValue(copied)! == "home",
-            "Clipboard must preserve coordinates, notes and icons.");
+            "Clipboard must preserve pins, coordinates, notes and icons.");
         AccessTools.Property(copied.GetType(), "Name").SetValue(copied, "Destination edit"); Integration("Write", target, pasted);
         Request("paste");
         check(Read(target).Count == 2 && (string)AccessTools.Property(copied.GetType(), "Name").GetValue(Read(target)["source"])! == "Destination edit",
@@ -111,21 +112,47 @@ internal static class ImmersiveMapMarkerChecks
         source.Attributes.RemoveAttribute("mapLockedBy"); slot.Itemstack = target; Request("paste", sender: other);
         check(syncs == sent, "A failed locked-source copy must leave the player's clipboard empty.");
         var nativeHandler = Activator.CreateInstance(Native("Network.MapRequestHandler"), sapi, channel, null)!;
-        foreach (var endpoint in new[] { ("OnPinWaypoint", "PinWaypointPacket"), ("OnCopyWaypoints", "CopyWaypointsPacket") })
+        var copy = Activator.CreateInstance(Native("Network.CopyWaypointsPacket"));
+        AccessTools.Method(nativeHandler.GetType(), "OnCopyWaypoints").Invoke(nativeHandler, [player, copy]);
+        check(syncs == sent, "The old offhand-copy endpoint must remain disabled.");
+        var packet = Activator.CreateInstance(Native("Network.PinWaypointPacket"))!;
+        void Pin(int number, bool value)
         {
-            var packet = Activator.CreateInstance(Native("Network." + endpoint.Item2));
-            AccessTools.Method(nativeHandler.GetType(), endpoint.Item1).Invoke(nativeHandler, [player, packet]);
+            AccessTools.Property(packet.GetType(), "HotbarSlot").SetValue(packet, number);
+            AccessTools.Property(packet.GetType(), "Id").SetValue(packet, "source");
+            AccessTools.Property(packet.GetType(), "Pinned").SetValue(packet, value);
+            AccessTools.Method(nativeHandler.GetType(), "OnPinWaypoint").Invoke(nativeHandler, [player, packet]);
         }
-        check(syncs == sent, "Old pin and offhand-copy network endpoints must be disabled.");
+        slot.Itemstack = source;
+        offhand.Itemstack = null;
+        source.Attributes.SetString("mapLockedBy", "other");
+        Pin(active + 1, false);
+        check(syncs == sent, "Native held-slot validation must still apply.");
+        Pin(active, false);
+        check(syncs == sent + 1 && ImmersiveMapCompatibility.Property(Read(source)["source"]!, "Pinned") is false,
+            "The native handler must unpin a marker outside the held sheet.");
+        Pin(active, true);
+        check(syncs == sent + 2 && ImmersiveMapCompatibility.Property(Read(source)["source"]!, "Pinned") is true,
+            "The native handler must persist and synchronize pins, including locked sheets.");
+        double x = -600, z = 300;
+        check(!MapDrawingRendering.PlaceMarker(ref x, ref z, 144, false)
+            && MapDrawingRendering.PlaceMarker(ref x, ref z, 144, true) && x == -144 && z == 72,
+            "With custom scaling, only pins outside the map must project onto the edge at the same bearing.");
         var pinned = Markers("old", true);
         var collection = Activator.CreateInstance(Native("Waypoints.WaypointCollection"))!;
         AccessTools.Property(collection.GetType(), "Waypoints").SetValue(collection, pinned);
         using var bytes = new MemoryStream(); ProtoBuf.Serializer.NonGeneric.Serialize(bytes, collection);
-        var state = Activator.CreateInstance(Native("Rendering.MapRenderState"), item)!;
+        var renderer = Activator.CreateInstance(Native("Rendering.MapRenderSystem"))!;
+        var state = ImmersiveMapCompatibility.Call(renderer, "GetOrCreateState", item, source)!;
         AccessTools.Method(state.GetType(), "SetWaypointData").Invoke(state, [bytes.ToArray()]);
         var visible = (IDictionary)AccessTools.Property(state.GetType(), "Waypoints").GetValue(state)!;
-        check(!(bool)AccessTools.Property(copied.GetType(), "Pinned").GetValue(visible["old"])!, "Rendering legacy pinned markers must restore native map-boundary clipping.");
-        AccessTools.Method(state.GetType(), "SetWaypointData").Invoke(state, [bytes.ToArray()]);
+        check((bool)AccessTools.Property(copied.GetType(), "Pinned").GetValue(visible["old"])!, "Native render state must retain pinned markers.");
+        bool Changed() => (bool)ImmersiveMapCompatibility.Call(state, "SetWaypointData", bytes.ToArray())!;
+        check(!Changed(), "An unchanged map should reuse its layer.");
+        source.Attributes.SetBytes(MapDrawingDocument.Attribute, drawing.Encode(shape));
+        check(Changed() && !Changed(), "A drawing change should repaint the map once.");
+        MapMarkerScales.Write(source, new() { ["old"] = 2 });
+        check(Changed() && !Changed(), "Marker scale changes should invalidate the layer once.");
         AccessTools.Field(mod.GetType(), "sapi").SetValue(mod, null);
     }
 }

@@ -4,6 +4,7 @@ using HarmonyLib;
 using ProtoBuf;
 using Vintagestory.API.Client;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
 using Vintagestory.API.Server;
 
@@ -32,7 +33,8 @@ internal sealed partial class ImmersiveMapCompatibility : IDisposable
     private static Type Type(string name) => AccessTools.TypeByName("ImmersiveMaps." + name)
         ?? throw new TypeLoadException("ImmersiveMaps." + name);
     private static object? Field(object owner, string name) => AccessTools.Field(owner.GetType(), name).GetValue(owner);
-    private static object? Call(object owner, string name, params object?[] args)
+    internal static object? Property(object owner, string name) => AccessTools.Property(owner.GetType(), name).GetValue(owner);
+    internal static object? Call(object owner, string name, params object?[] args)
         => AccessTools.Method(owner.GetType(), name).Invoke(owner, args);
     private static object? Static(string type, string name, params object?[] args)
         => AccessTools.Method(Type(type), name).Invoke(null, args);
@@ -44,7 +46,7 @@ internal sealed partial class ImmersiveMapCompatibility : IDisposable
         var api = Client(dialog); var manager = api.World.Player.InventoryManager;
         if (Field(dialog, "_hotbarSlot") is not int selected || manager.ActiveHotbarSlotNumber != selected
             || manager.ActiveHotbarSlot?.Itemstack is not { } held || !RecordedPaperMap.IsPaperMap(held)
-            || GroundMapData.IsAtlas(held) || Locked(held) || !CanDraw(held, manager.OffhandHotbarSlot)) return false;
+            || LegacyMapBundle.IsStitched(held) || Locked(held) || !CanDraw(held, manager.OffhandHotbarSlot)) return false;
         stack = held; slot = selected; return true;
     }
     internal static string Fingerprint(ItemStack stack)
@@ -66,20 +68,20 @@ internal sealed partial class ImmersiveMapCompatibility : IDisposable
                 var harmony = new Harmony(PatchId);
                 try
                 {
-                    void Patch(string type, string method, string? prefix = null, string? postfix = null)
+                    void Patch(string type, string method, string prefix)
                         => harmony.Patch(AccessTools.Method(Type(type), method) ?? throw new MissingMethodException(type, method),
-                            prefix == null ? null : new HarmonyMethod(typeof(ImmersiveMapCompatibility), prefix),
-                            postfix == null ? null : new HarmonyMethod(typeof(ImmersiveMapCompatibility), postfix));
+                            prefix: new HarmonyMethod(typeof(ImmersiveMapCompatibility), prefix));
                     Patch("Gui.GuiDialogMapWaypoints", "Compose", nameof(Compose));
                     Patch("Gui.GuiDialogMapWaypoints", "AddRows", nameof(AddRows));
                     Patch("Gui.GuiDialogMapWaypoints", "UpdateDistances", nameof(Disabled));
                     Patch("Gui.GuiDialogEditWaypoint", "Compose", nameof(ComposeMarkerEditor));
-                    Patch("Network.MapRequestHandler", "OnPinWaypoint", nameof(PinWaypoint));
                     // The old offhand transfer never checked the source lock. Use the server clipboard instead.
                     Patch("Network.MapRequestHandler", "OnCopyWaypoints", nameof(Disabled));
-                    Patch("Waypoints.MapWaypoints", "Write", nameof(BeforeWrite));
-                    Patch("Rendering.MapRenderState", "SetWaypointData", postfix: nameof(RenderWaypoints));
-                    GroundMapCompatibility.Install(harmony);
+                    Patch("Items.ItemMap", "OnHeldIdle", nameof(MapIdle));
+                    Patch("Items.ItemMap", "CanRedraw", nameof(CanRedraw));
+                    Patch("Items.ItemMap", "DrawStroke", nameof(BeforeStroke));
+                    Patch("Items.ItemMap", "GetHeldItemInfo", nameof(MapInfo));
+                    Patch("Items.ItemMap", "OnHeldInteractStart", nameof(MapInteract));
                     MapDrawingRendering.Install(harmony);
                 }
                 catch { harmony.UnpatchAll(PatchId); throw; }
@@ -89,21 +91,81 @@ internal sealed partial class ImmersiveMapCompatibility : IDisposable
     }
 
     private static bool Disabled() => false;
-    private static void ClearPins(IDictionary markers)
+    private static bool Initialized(ItemStack map)
+        => map.Attributes.HasAttribute("mapPositionX") && map.Attributes.HasAttribute("mapRotation");
+
+    // Native idle also updates already initialized temporal maps. Keep that path intact.
+    private static bool MapIdle(ItemSlot slot) => slot.Itemstack is not { } stack || Initialized(stack);
+
+    private static bool BeforeStroke(ItemStack map, EntityAgent byEntity)
     {
-        foreach (var marker in markers.Values)
-            AccessTools.Property(marker!.GetType(), "Pinned").SetValue(marker, false);
+        if (!AllowRedraw(map)) return false;
+        if (Initialized(map)) return true;
+        if (!ItemBlankMap.HasPencil(byEntity.LeftHandItemSlot) || Locked(map)) return false;
+        if (!map.Attributes.HasAttribute("mapRotation"))
+            map.Attributes.SetFloat("mapRotation", Random.Shared.Next(19) * (MathF.PI / 18));
+        return true;
     }
-    private static bool PinWaypoint(IServerPlayer player, object packet) => GroundMapCompatibility.Pin(player, packet);
-    private static void BeforeWrite(ItemStack stack, object waypoints)
+
+    private static bool AllowRedraw(ItemStack map)
+        => !LegacyMapBundle.IsStitched(map) && !map.Attributes.HasAttribute(MapDrawingDocument.Attribute);
+
+    private static bool CanRedraw(ItemStack map, ItemSlot? offhandSlot, ref bool __result)
     {
-        if (!GroundMapData.IsAtlas(stack)) { ClearPins((IDictionary)waypoints); return; }
-        foreach (var marker in ((IDictionary)waypoints).Values)
-            if (!GroundMapData.Contains(stack, Convert.ToDouble(GroundMapCompatibility.Property(marker!, "X")), Convert.ToDouble(GroundMapCompatibility.Property(marker!, "Z"))))
-                AccessTools.Property(marker!.GetType(), "Pinned").SetValue(marker, false);
+        if (!map.TempAttributes.GetBool("vsscsMounting") && AllowRedraw(map) && (Initialized(map) || ItemBlankMap.HasPencil(offhandSlot))) return true;
+        __result = false;
+        return false;
     }
-    private static void RenderWaypoints(object __instance)
-        => ClearPins((IDictionary)AccessTools.Property(__instance.GetType(), "Waypoints").GetValue(__instance)!);
+
+    private static bool MapInfo(ItemSlot inSlot, System.Text.StringBuilder dsc)
+    {
+        if (inSlot.Itemstack is not { } stack) return true;
+        if (!string.IsNullOrWhiteSpace(stack.Attributes.GetString("mapName")))
+            dsc.Append(stack.GetName()).Append("<br>");
+        if (Locked(stack))
+            dsc.Append(Lang.Get("immersivemaps:locked-by", stack.Attributes.GetString("mapLockedByName", ""))).Append("<br>");
+        if (LegacyMapBundle.IsStitched(stack)) dsc.Append(L("map-recover")).Append("<br>");
+        else if (RecordedPaperMap.IsPaperMap(stack) && Initialized(stack)) dsc.Append(L("map-mount-help")).Append("<br>");
+        return false;
+    }
+
+    private static bool MapInteract(ItemSlot slot, EntityAgent byEntity, BlockSelection blockSel, bool firstEvent, ref EnumHandHandling handling)
+    {
+        if (slot.Itemstack is not { } stack) return true;
+        if (!LegacyMapBundle.IsStitched(stack))
+        {
+            if (firstEvent) stack.TempAttributes.RemoveAttribute("vsscsMounting");
+            if (byEntity.Controls.ShiftKey && !byEntity.Controls.CtrlKey && Initialized(stack)
+                && RecordedPaperMap.IsPaperMap(stack) && blockSel?.Position != null
+                && byEntity.World.BlockAccessor.GetBlockEntity(blockSel.Position) is BlockEntityMountedMap)
+            {
+                stack.TempAttributes.SetBool("vsscsMounting", true);
+                handling = EnumHandHandling.PreventDefault;
+                if (firstEvent && byEntity.World.Side == EnumAppSide.Server && byEntity is EntityPlayer { Player: IServerPlayer player })
+                    PaperPrint.Copy(player, slot, blockSel);
+                return false;
+            }
+            if (byEntity.Controls.CtrlKey && Initialized(stack) && RecordedPaperMap.IsPaperMap(stack))
+            {
+                // A failed placement or a creative copy can leave this slot active for subsequent strokes.
+                stack.TempAttributes.SetBool("vsscsMounting", true);
+                handling = EnumHandHandling.PreventDefault;
+                if (firstEvent) ItemBlankMap.Attach(slot, byEntity, blockSel);
+                return false;
+            }
+            if (Initialized(stack) || Property(stack.Item, "IsTemporal") is false) return true;
+            // Temporal maps have no native redraw interaction.
+            handling = EnumHandHandling.PreventDefault;
+            if (firstEvent && byEntity.Alive && byEntity.World.Side == EnumAppSide.Server)
+                ItemBlankMap.DrawFirstMap(slot, byEntity, stack);
+            return false;
+        }
+        handling = EnumHandHandling.PreventDefault;
+        if (firstEvent && byEntity is EntityPlayer { Alive: true } entity && byEntity.Controls.CtrlKey
+            && byEntity.World.Side == EnumAppSide.Server)
+            LegacyMapBundle.Recover(slot, entity.Player, byEntity.World);
+        return false;
+    }
 
     private static string L(string key, params object[] args) => Lang.Get("vsscsmod:ui." + key, args);
     private static ICoreClientAPI Client(object dialog) => (ICoreClientAPI)Field(dialog, "capi")!;
@@ -168,7 +230,7 @@ internal sealed partial class ImmersiveMapCompatibility : IDisposable
         composer.GetScrollbar("scrollbar").TriggerChanged();
         composer.GetButton("vscn-copy-markers").Enabled = canDraw;
         composer.GetButton("vscn-paste-markers").Enabled = canDraw;
-        composer.GetButton("vscn-draw-range").Enabled = canDraw && !GroundMapData.IsAtlas(stack) && RecordedPaperMap.Describe(stack) != null;
+        composer.GetButton("vscn-draw-range").Enabled = canDraw && !LegacyMapBundle.IsStitched(stack) && RecordedPaperMap.Describe(stack) != null;
         composer.GetButton("vscn-map-settings").Enabled = true;
         composer.GetButton("addButton").Enabled = canDraw;
         composer.GetButton("lockButton").Enabled = !locked || owner;
@@ -184,26 +246,17 @@ internal sealed partial class ImmersiveMapCompatibility : IDisposable
         {
             object? Value(string name) => AccessTools.Property(marker.GetType(), name).GetValue(marker);
             Call(__instance, "AddIcon", container, marker, y);
-            bool atlas = GroundMapData.IsAtlas(stack);
-            container.Add(new GuiElementDynamicText(api, (string)Value("Name")!, CairoFont.WhiteSmallText(), ElementBounds.Fixed(50, y + 15, atlas ? 400 : 440, 30)));
-            if (atlas)
+            container.Add(new GuiElementDynamicText(api, (string)Value("Name")!, CairoFont.WhiteSmallText(), ElementBounds.Fixed(50, y + 15, 400, 30)));
+            var pinBounds = ElementBounds.Fixed(460, y + 10, 30, 30);
+            var toggle = new GuiElementSwitch(api, pinned =>
+                Call(Field(__instance, "_requests")!, "SetPinned", (int)Field(__instance, "_hotbarSlot")!, (string)Value("Id")!, pinned),
+                pinBounds, 30, 4);
+            toggle.SetValue((bool)Value("Pinned")!);
+            container.Add(toggle);
+            var tooltips = new List<GuiElement>
             {
-                bool inside = GroundMapData.Contains(stack, Convert.ToDouble(Value("X")), Convert.ToDouble(Value("Z")));
-                var toggle = new GuiElementSwitch(api, pinned =>
-                {
-                    var manager = api.World.Player.InventoryManager;
-                    if (manager.ActiveHotbarSlotNumber != (int)Field(__instance, "_hotbarSlot")!
-                        || manager.ActiveHotbarSlot?.Itemstack is not { } held || !ReferenceEquals(held, stack) || !GroundMapData.IsAtlas(held) || Locked(held)) return;
-                    var current = Read(held);
-                    if (current[Value("Id")!] is not { } waypoint
-                        || !GroundMapData.Contains(held, Convert.ToDouble(GroundMapCompatibility.Property(waypoint, "X")), Convert.ToDouble(GroundMapCompatibility.Property(waypoint, "Z")))) return;
-                    Call(Field(__instance, "_requests")!, "SetPinned", (int)Field(__instance, "_hotbarSlot")!, (string)Value("Id")!, pinned);
-                }, ElementBounds.Fixed(460, y + 10, 30, 30), 30, 4);
-                toggle.SetValue(inside && (bool)Value("Pinned")!);
-                toggle.Enabled = inside && !Locked(stack);
-                container.Add(toggle);
-            }
-            var tooltips = new List<GuiElement>();
+                (GuiElement)Static("Gui.Tooltips", "Create", api, Lang.Get("immersivemaps:tooltip-pin"), pinBounds)!
+            };
             void Button(double x, string icon, string method, bool enabled, string tooltip)
             {
                 var bounds = ElementBounds.Fixed(x, y + 10, 30, 30);
@@ -223,7 +276,7 @@ internal sealed partial class ImmersiveMapCompatibility : IDisposable
             foreach (var tooltip in tooltips) container.Add(tooltip);
             y += 40;
         }
-        if (!GroundMapData.IsAtlas(stack) && RecordedPaperMap.Describe(stack) is { } map)
+        if (!LegacyMapBundle.IsStitched(stack) && RecordedPaperMap.Describe(stack) is { } map)
         {
             try
             {

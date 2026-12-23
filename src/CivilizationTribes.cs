@@ -304,7 +304,6 @@ public sealed partial class VscnCivilizationModSystem
         InvalidateEconomyViews();
         ReindexTerritories();
         UpdateTerritoryEffects();
-        nextHarvestScan = 0;
         foreach (var player in Online) SendCivilizationSnapshot(player, false);
     }
 

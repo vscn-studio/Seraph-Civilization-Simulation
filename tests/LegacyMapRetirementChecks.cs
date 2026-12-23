@@ -57,5 +57,52 @@ internal static class LegacyMapRetirementChecks
         returned.Clear(); dropped.Clear(); full = false; threadAvailable = false;
         var debt = Load(); debt.Retire(player); threadAvailable = true; debt.Retire(player);
         check(returned.Where(s => s.Item == thread).Sum(s => s.StackSize) == 32, "Unavailable refund items must preserve debt for a later retry.");
+
+        var originals = new TreeAttribute();
+        originals.SetInt("version", 1);
+        originals.SetInt("count", 2);
+        foreach (var name in new[] { "0", "1" })
+        {
+            var sheet = new ItemStack(map);
+            sheet.Attributes.SetString("mapName", name);
+            originals.SetItemstack(name, sheet);
+        }
+        var stitched = new ItemStack(map);
+        stitched.Attributes["vscncsAtlas"] = originals;
+        stitched.Attributes.SetBytes("waypoints", [1, 2, 3]);
+        foreach (bool overflow in new[] { false, true })
+        {
+            returned.Clear(); dropped.Clear(); full = overflow;
+            var slot = new DummySlot(new ItemStack(stitched.ToBytes()));
+            slot.Itemstack!.ResolveBlockOrItem(world);
+            slot.Itemstack.Attributes.SetString("mapLockedBy", "test");
+            LegacyMapBundle.Recover(slot, player, world);
+            check(!slot.Empty && returned.Count + dropped.Count == 0, "A locked bundle must remain intact.");
+            slot.Itemstack.Attributes.RemoveAttribute("mapLockedBy");
+            LegacyMapBundle.Recover(slot, player, world);
+            LegacyMapBundle.Recover(slot, player, world);
+            var recovered = overflow ? dropped : returned;
+            check(slot.Empty && returned.Count + dropped.Count == 2
+                && recovered.Select(s => s.Attributes.GetString("mapName")).SequenceEqual(["0", "1"])
+                && recovered.All(s => !LegacyMapBundle.IsStitched(s) && s.Attributes.GetBytes("waypoints").SequenceEqual(new byte[] { 1, 2, 3 })),
+                "Both original sheets must retain their names and current pins, exactly once, including overflow drops.");
+        }
+
+        dropped.Clear();
+        var placed = new LegacyMapBundle { Block = new Block { Code = new("vsscsmod:groundmaps") } };
+        var tree = new TreeAttribute();
+        tree["sheets"] = originals;
+        placed.FromTreeAttributes(tree, world);
+        placed.Initialize(api);
+        var savedGroup = new TreeAttribute();
+        placed.ToTreeAttributes(savedGroup);
+        placed.OnBlockUnloaded();
+        check(dropped.Count == 0, "Unloading a chunk must preserve the bundle.");
+        var loadedGroup = new LegacyMapBundle { Block = placed.Block };
+        loadedGroup.FromTreeAttributes(savedGroup, world);
+        loadedGroup.Initialize(api);
+        loadedGroup.OnBlockRemoved();
+        loadedGroup.OnBlockRemoved();
+        check(dropped.Count == 2, "Breaking a saved group must release the stored sheets only once.");
     }
 }

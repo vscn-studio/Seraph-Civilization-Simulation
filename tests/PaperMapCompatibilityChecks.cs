@@ -77,7 +77,6 @@ internal static class PaperMapCompatibilityChecks
             server.Start(api); client.Start(api);
             PaperMapStorageChecks.VerifyLegacy(check);
             ImmersiveMapMarkerChecks.Run(maps, server, api, check);
-            GroundMapChecks.Run(maps, api, check);
             check(Harmony.GetPatchInfo(draw)?.Postfixes.Count(p => p.owner == patchId) == 1,
                 "Integrated server/client must share one paper redraw patch.");
             check(Harmony.GetPatchInfo(treeReader)?.Transpilers.Count(p => p.owner == patchId) == 1,
@@ -91,7 +90,9 @@ internal static class PaperMapCompatibilityChecks
             paper.Attributes.SetBytes(RecordedPaperMap.Attribute, [4, 5, 6]);
             paper.Attributes.SetString(CivilizationMapInventory.SheetIdAttribute, Guid.NewGuid().ToString("N"));
             paper.Attributes.SetInt(CivilizationMapInventory.StitchMaskAttribute, 2);
-            var entity = new EntityAgent { World = world, LeftHandItemSlot = new DummySlot() };
+            var pencil = (Item)Activator.CreateInstance(maps.GetType("ImmersiveMaps.Items.ItemDrawingTool")!)!;
+            pencil.Code = new("immersivemaps:charcoal-pencil"); pencil.Durability = 500;
+            var entity = new EntityAgent { World = world, LeftHandItemSlot = new DummySlot(new ItemStack(pencil)) };
             entity.Pos.SetPos(1234, 100, 5678);
             draw.Invoke(item, [paper, entity]);
             check(!paper.Attributes.HasAttribute(RecordedPaperMap.Attribute), "Server redraw must invalidate frozen terrain.");
@@ -100,6 +101,12 @@ internal static class PaperMapCompatibilityChecks
             check(paper.Attributes.GetInt("mapPositionX") == 1234 && paper.Attributes.GetInt("mapPositionZ") == 5678
                 && paper.Attributes.GetFloat("mapRotation") == .5f && paper.Attributes.GetBytes("waypoints").SequenceEqual(new byte[] { 1, 2, 3 })
                 && sounds == 1, "Redraw compatibility must preserve the original drawing behavior, geometry and markers.");
+            paper.Attributes.SetBytes(MapDrawingDocument.Attribute, [1, 2, 3]);
+            string before = ImmersiveMapCompatibility.Fingerprint(paper);
+            draw.Invoke(item, [paper, entity]);
+            check(ImmersiveMapCompatibility.Fingerprint(paper) == before && sounds == 1,
+                "A saved area must protect the underlying paper map from accidental redraw.");
+            paper.Attributes.RemoveAttribute(MapDrawingDocument.Attribute);
             var largeType = mapType.Assembly.GetType("ImmersiveMaps.Items.ItemLargeMap")!;
             var largeItem = (Item)Activator.CreateInstance(largeType)!;
             largeItem.Code = new AssetLocation("immersivemaps:map-parchment"); largeItem.ItemId = 102;
@@ -110,6 +117,8 @@ internal static class PaperMapCompatibilityChecks
             check(!parchment.Attributes.HasAttribute(RecordedPaperMap.Attribute)
                 && RecordedPaperMap.Describe(parchment)?.MapWidth == 96 * ((int)largeType.GetProperty("MapSize")!.GetValue(largeItem)! - 2),
                 "The installed parchment map must share redraw invalidation and use its actual visible area.");
+            BlankMapChecks.Drawing(item, pencil, check);
+            BlankMapChecks.Drawing(largeItem, pencil, check);
             side = EnumAppSide.Client;
             paper.Attributes.SetBytes(RecordedPaperMap.Attribute, [7, 8, 9]);
             draw.Invoke(item, [paper, entity]);

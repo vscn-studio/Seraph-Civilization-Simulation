@@ -1,3 +1,15 @@
 {
-  "elements": []
+  "elements": [{
+    "name": "bundle",
+    "from": [4, 0, 4],
+    "to": [12, 2, 12],
+    "faces": {
+      "north": { "texture": "#all", "uv": [0, 0, 8, 8] },
+      "east": { "texture": "#all", "uv": [0, 0, 8, 8] },
+      "south": { "texture": "#all", "uv": [0, 0, 8, 8] },
+      "west": { "texture": "#all", "uv": [0, 0, 8, 8] },
+      "up": { "texture": "#all", "uv": [0, 0, 8, 8] },
+      "down": { "texture": "#all", "uv": [0, 0, 8, 8] }
+    }
+  }]
 }

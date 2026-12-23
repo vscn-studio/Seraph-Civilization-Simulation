@@ -15,18 +15,6 @@ using Path = System.IO.Path;
 // Opt-in Windows smoke check: compose real game controls with Cairo, replacing only GPU uploads and client services.
 internal static class NativeGuiChecks
 {
-    private sealed class ClockPanel(ICoreClientAPI api, string key) : HudElement(api)
-    {
-        public override string ToggleKeyCombinationCode => key;
-        public void Show(double x, double y, double height)
-        {
-            ClearComposers();
-            SingleComposer = capi.Gui.CreateCompo(key, ElementBounds.Fixed(EnumDialogArea.LeftTop, x, y, 330, height))
-                .AddGameOverlay(ElementBounds.Fill, GuiStyle.DialogLightBgColor).Compose(false);
-            if (!IsOpened()) TryOpen(false);
-        }
-    }
-
     private sealed class CharacterStartupDialog(ICoreClientAPI api)
         : Vintagestory.GameContent.GuiDialogCreateCharacter(api, null!)
     {
@@ -65,7 +53,6 @@ internal static class NativeGuiChecks
         var textureClamp = new Dictionary<int, bool>();
         var renderedMarkers = new List<int>();
         var textureDraws = new List<(int Id, double X, double Y, double Width, double Height, float Depth)>();
-        var svgLoads = new List<(AssetLocation Location, int Color, int Size, int TextureId)>();
         int escapedItemRenders = 0;
         var renderedPortraitClips = new List<ElementBounds?>();
         var renderedItemStacks = new List<(ItemSlot Slot, bool ShowQuantity, float Size)>();
@@ -122,7 +109,6 @@ internal static class NativeGuiChecks
             check(AnnouncementImages.Decode(File.ReadAllBytes(file)) == null, "Image dimensions must be checked before allocating decoded pixels.");
         }
         var translations = JsonConvert.DeserializeObject<Dictionary<string, string>>(File.ReadAllText("assets/vsscsmod/lang/zh-cn.json"))!;
-        translations["game:item-vegetable-carrot"] = "胡萝卜";
         var oldLanguage = Lang.AvailableLanguages["en"];
         string oldLocale = Lang.CurrentLocale;
         Lang.ChangeLanguage("en");
@@ -142,7 +128,6 @@ internal static class NativeGuiChecks
         ICoreClientAPI? api = null;
         IconUtil? icons = null;
         var dialogs = new List<GuiDialog>();
-        int openedGuiReads = 0;
         var composers = new Dictionary<string, GuiComposer>();
         var composerManager = Proxy.Make<IGuiComposerManager>((m, a) => m.Name == "get_Composers" ? composers : null);
         var logger = Proxy.Make<ILogger>((m, a) => { if (m.Name == "Error") errors.Add(string.Join(" ", a ?? [])); return null; });
@@ -280,7 +265,7 @@ internal static class NativeGuiChecks
                     screen.CalcWorldBounds(); return screen;
                 case "get_LoadedGuis": return dialogs;
                 case "OpenLink": openedLinks.Add((string)a![0]!); return null;
-                case "get_OpenedGuis": openedGuiReads++; return dialogs.Where(d=>d.IsOpened()).ToList();
+                case "get_OpenedGuis": return dialogs.Where(d=>d.IsOpened()).ToList();
                 case "RegisterDialog": dialogs.AddRange((GuiDialog[])a![0]!); return null;
                 case "CreateCompo":
                     var bounds = (ElementBounds)a![1]!;
@@ -295,12 +280,11 @@ internal static class NativeGuiChecks
                 case "LoadSvg":
                     var location = (AssetLocation)a![0]!;
                     if (!location.Path.StartsWith("textures/icons/worldmap/"))
-                        throw new InvalidOperationException("Only native world-map SVG resources should be loaded by the atlas.");
+                        throw new InvalidOperationException("Only native world-map SVG resources should be loaded by the marker list.");
                     int iconSize = (int)a[1]!, iconColor = (int)a[5]!;
                     using (var icon = RasterizeIcon(ReadAsset(location)!, iconSize, iconColor))
                     {
                         int id = RememberTexture(icon);
-                        svgLoads.Add((location, iconColor, iconSize, id));
                         return new LoadedTexture(api!, id, iconSize, iconSize);
                     }
                 case "DeleteTexture":
@@ -339,7 +323,6 @@ internal static class NativeGuiChecks
         var coinItem = new Item { Code = new AssetLocation("coinage:coin-copper-sm"), ItemId = 700, MaxStackSize = 64 };
         var silverItem = new Item { Code = new AssetLocation("coinage:coin-silver-sm"), ItemId = 701, MaxStackSize = 64 };
         var goodsItem = new Item { Code = new AssetLocation("game:firewood"), ItemId = 702, MaxStackSize = 64, CreativeInventoryTabs = ["general"] };
-        var carrot = new Item { Code = new AssetLocation("game:vegetable-carrot"), ItemId = 704, CollectibleBehaviors = [] };
         var coreItem = new ItemCivilizationCore { Code = new AssetLocation("vsscsmod:civilizationcore"), ItemId = 703, MaxStackSize = 1 };
         var displayStack = new ItemStack(goodsItem); displayStack.Attributes.SetString("trade-preview", "goods");
         var goodsPreview = new EconomyItemView { Key = "wood", Name = "木柴", Code = goodsItem.Code.ToString(), Count = 32, Stack = displayStack.ToBytes() };
@@ -350,7 +333,6 @@ internal static class NativeGuiChecks
             "get_Collectibles" => new List<CollectibleObject> { goodsItem,coinItem,silverItem },
             "get_Player" => player, "PlayerByUid" => a?[0] as string == "chief" ? player : null, "get_Config" => worldConfig,
             "GetItem" => a?[0] is AssetLocation coreCode && coreCode == coreItem.Code ? coreItem
-                : a?[0] is AssetLocation produce && produce == carrot.Code ? carrot
                 : a?[0] is int id ? id == goodsItem.ItemId ? goodsItem : id == silverItem.ItemId ? silverItem : coinItem
                 : a?[0] is AssetLocation code && code == goodsItem.Code ? goodsItem : a?[0] is AssetLocation silver && silver == silverItem.Code ? silverItem : coinItem, _ => null });
         var events = Proxy.Make<IClientEventAPI>((m, a) =>
@@ -813,7 +795,7 @@ internal static class NativeGuiChecks
                     if (alpha != 255) opaque = false;
                     if (alpha is > 0 and < 255) translucentPixels++;
                 }
-            if (window is ServerAnnouncementHud or TaskHud)
+            if (window is ServerAnnouncementHud)
             {
                 int x = (int)(bounds.renderX + GuiStyle.ElementToDialogPadding * RuntimeEnv.GUIScale / 4);
                 int y = (int)(bounds.renderY + bounds.OuterHeight / 2);
@@ -970,96 +952,6 @@ internal static class NativeGuiChecks
         }
         try
         {
-            using (var tasks = new TaskHud(api))
-            {
-                var first = new TaskHudRow { Id = "builder:wood", Title = "收集木柴", IconCode = "game:firewood", Target = 32, Progress = 12 };
-                var packet = new TaskHudPacket { Rows = [first,
-                    new() { Id = "vsscsmod:harvest/game:crop-carrot-7", Title = "game:crop-carrot-7", Harvest = true,
-                        IconCode = "game:vegetable-carrot", Progress = 3, Target = 16 },
-                    first with { Id = "trade:wood", Title = "交付木柴", Progress = 32 }] };
-                tasks.Update(packet);
-                var initial = tasks.SingleComposer;
-                check(tasks.IsOpened() && !tasks.Focusable && !tasks.ShouldReceiveMouseEvents()
-                    && !tasks.ShouldReceiveKeyboardEvents() && !tasks.OnEscapePressed(), "Tasks must not interfere with gameplay.");
-                renderedItemStacks.Clear();
-                scenario = "tasks"; Capture(tasks);
-                check(renderedItemStacks.Select(s => s.Slot.Itemstack?.Item).SequenceEqual([goodsItem, carrot, goodsItem])
-                    && initial.GetStaticText("task-1").GetText() == "领地收割 · 胡萝卜"
-                    && initial.GetStaticText("task-0").GetText() == first.Title
-                    && initial.GetStaticText("progress-0").GetText() == "12/32"
-                    && initial.GetElement("icon-0").Bounds.renderX < initial.GetStaticText("task-0").Bounds.renderX
-                    && initial.GetStaticText("task-0").Bounds.renderX < initial.GetStaticText("progress-0").Bounds.renderX
-                    && initial.Bounds.renderX < 30 && initial.Bounds.renderY < 30,
-                    "The top-left task overlay must render actual stacks, names and right-aligned progress.");
-                tasks.Update(new() { Rows = [.. packet.Rows] }); tasks.OnRenderGUI(0);
-                check(ReferenceEquals(initial, tasks.SingleComposer), "Unchanged task data must not recompose.");
-                using var clock = new ClockPanel(api, "hudclock:mainhud");
-                using var storm = new ClockPanel(api, "hudclock:stormhud");
-                clock.Show(0, 0, 132);
-                int reads = openedGuiReads;
-                for (int i = 0; i < 120; i++) tasks.OnRenderGUI(1f / 240);
-                tasks.OnRenderGUI(.02f);
-                check(openedGuiReads == reads + 1 && ReferenceEquals(initial, tasks.SingleComposer)
-                    && initial.Bounds.renderY == 140 && initial.GetElement("icon-0").Bounds.renderY > 140,
-                    "Clock avoidance must reuse the composer and check opened panels only twice per second.");
-                storm.Show(0, 127, 52);
-                tasks.OnRenderGUI(.51f);
-                check(initial.Bounds.renderY == 187 && ReferenceEquals(initial, tasks.SingleComposer),
-                    "The task overlay must clear the entire stack of clock and storm panels.");
-                storm.TryClose();
-                clock.Show(900, 0, 115);
-                tasks.OnRenderGUI(.51f);
-                check(initial.Bounds.renderY == 8, "Moving the clock away should release the top-left corner.");
-                frameWidth = 1280; frameHeight = 480; RuntimeEnv.GUIScale = 1.5f;
-                clock.Show(0, 0, 149);
-                tasks.OnRenderGUI(0);
-                var beside = tasks.SingleComposer.Bounds;
-                check(beside.renderX >= clock.SingleComposer.Bounds.OuterWidth + 11 && beside.renderY == 12,
-                    $"Short screen layout failed at {beside.renderX},{beside.renderY} beside {clock.SingleComposer.Bounds.OuterWidth}.");
-                frameWidth = 1280; frameHeight = 800;
-                tasks.OnRenderGUI(0);
-                var below = tasks.SingleComposer;
-                check(below.Bounds.renderY >= clock.SingleComposer.Bounds.OuterHeight + 11 && below.Bounds.renderX == 12,
-                    "HUD Clock bounds must be converted from pixels to scaled game coordinates.");
-                clock.TryClose();
-                tasks.OnRenderGUI(.51f);
-                check(tasks.SingleComposer.Bounds.renderY == 12, "Closing the clock should restore the original position.");
-                reads = openedGuiReads;
-                tasks.Update(new() { Rows = [first with { Progress = 13 }] });
-                tasks.Update(packet);
-                check(reads == openedGuiReads, "Progress updates should reuse the measured clock position.");
-                frameWidth = 640; frameHeight = 480; RuntimeEnv.GUIScale = 1.5f;
-                clock.Show(0, 0, 234);
-                storm.Show(0, 229, 57);
-                tasks.OnRenderGUI(0);
-                var compact = tasks.SingleComposer;
-                check(compact.Bounds.renderX >= clock.SingleComposer.Bounds.OuterWidth + 11
-                    && compact.Bounds.renderX + compact.Bounds.OuterWidth <= frameWidth
-                    && compact.Bounds.renderY + compact.Bounds.OuterHeight < frameHeight - 100 * RuntimeEnv.GUIScale
-                    && compact.GetStaticText("progress-0").GetText() == "12/32"
-                    && compact.GetStaticText("progress-0").Bounds.renderY > compact.GetElement("icon-0").Bounds.renderY,
-                    "On a narrow display the icon and progress must fit beside the clock without entering the hotbar.");
-                clock.TryClose(); storm.TryClose();
-                tasks.OnRenderGUI(.51f);
-                check(!ReferenceEquals(initial, tasks.SingleComposer), "HUD must follow screen and GUI scale changes.");
-                tasks.Update(new() { Rows = Enumerable.Range(0, 12).Select(i => first with { Id = $"a:{i}",
-                    Title = new string('木',100), Progress = 101, Target = 99999 }).ToList() });
-                var small = tasks.SingleComposer;
-                scenario = "640-tasks"; Capture(tasks);
-                check(small.Bounds.OuterWidth < frameWidth && small.Bounds.OuterHeight < frameHeight
-                    && small.GetStaticText("heading").GetText().Contains("另有")
-                    && small.GetStaticText("task-0").GetText().EndsWith('…')
-                    && small.GetStaticText("progress-0").GetText() == "101/99999", "Small-screen tasks need a bounded layout with complete numbers.");
-                tasks.Update(new());
-                check(!tasks.IsOpened() && !tasks.Composers.Values.Any(), "An empty task list should hide and free its GUI.");
-                reads = openedGuiReads;
-                tasks.OnRenderGUI(1);
-                check(openedGuiReads == reads, "An empty task HUD must skip clock lookups.");
-                frameWidth = 1280; frameHeight = 800; RuntimeEnv.GUIScale = 1;
-                tasks.Update(packet);
-                check(tasks.IsOpened(), "A later task must reopen the HUD.");
-                tasks.Update(new());
-            }
             if (Environment.GetEnvironmentVariable("VSCN_MANAGEMENT_GUI_ONLY")=="1")
             {
                 foreach(var size in new[]{(1280,800,1f),(1280,800,1.125f),(640,480,1.5f)})

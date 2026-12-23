@@ -338,10 +338,10 @@ internal sealed class GuiDialogMapAreaList : GuiDialog
         foreach (var (area, i) in areas.Skip(page * 6).Take(6).Select((a, i) => (a, i)))
         {
             double y = 48 + i * 43;
-            var icons = GroundMapCompatibility.Property(capi.ModLoader.GetModSystem("ImmersiveMaps.Rendering.MapRenderSystem"), "Icons")!;
+            var icons = ImmersiveMapCompatibility.Property(capi.ModLoader.GetModSystem("ImmersiveMaps.Rendering.MapRenderSystem"), "Icons")!;
             var rgba = ColorUtil.ToRGBADoubles(area.Color);
             c.AddStaticElement(new GuiElementCustomDraw(capi, ElementBounds.Fixed(20, y, 30, 30), (ctx, _, bounds) =>
-                GroundMapCompatibility.Call(icons, "Draw", capi, ctx, "home", bounds.drawX + 2, bounds.drawY + 2,
+                ImmersiveMapCompatibility.Call(icons, "Draw", capi, ctx, "home", bounds.drawX + 2, bounds.drawY + 2,
                     bounds.InnerWidth - 4, bounds.InnerHeight - 4, rgba), false));
             c.AddStaticText(area.Name, CairoFont.WhiteSmallText(), ElementBounds.Fixed(55, y + 4, 245, 30));
             c.AddSmallButton(L("map-draw-edit"), () => { TryClose(); edit(area); return true; }, ElementBounds.Fixed(305, y, 80, 30));
@@ -420,20 +420,20 @@ internal sealed class MapDrawingCanvas : GuiElement
         if (disposed) return;
         if (native != null)
         {
-            state = GroundMapCompatibility.Call(native, "GetOrCreateState", paper.Item, paper);
+            state = ImmersiveMapCompatibility.Call(native, "GetOrCreateState", paper.Item, paper);
             AccessTools.Property(state!.GetType(), "LastUsedMs").SetValue(state, api.World.ElapsedMilliseconds);
-            GroundMapCompatibility.Call(state, "Request", map.CenterX, map.CenterZ, map.Rotation, paper.Attributes.GetBytes("waypoints"), 0f, false);
-            if (GroundMapCompatibility.Property(state, "Model") != null)
+            ImmersiveMapCompatibility.Call(state, "Request", map.CenterX, map.CenterZ, map.Rotation, paper.Attributes.GetBytes("waypoints"), 0f, false);
+            if (ImmersiveMapCompatibility.Property(state, "Model") != null)
             {
-                var mesh = (MeshData)GroundMapCompatibility.Property(state, "TerrainMesh")!;
+                var mesh = (MeshData)ImmersiveMapCompatibility.Property(state, "TerrainMesh")!;
                 if (!uv.SequenceEqual(mesh.Uv))
                 {
                     uv = mesh.Uv.ToArray(); var quad = QuadMeshUtil.GetQuad(); quad.Uv = uv;
                     terrain?.Dispose(); terrain = api.Render.UploadMesh(quad);
                 }
-                var tex = (LoadedTexture)GroundMapCompatibility.Property(state, "TerrainTexture")!;
+                var tex = (LoadedTexture)ImmersiveMapCompatibility.Property(state, "TerrainTexture")!;
                 if (terrain != null) api.Render.Render2DTexture(terrain, tex.TextureId, (float)Bounds.renderX, (float)Bounds.renderY, (float)Bounds.InnerWidth, (float)Bounds.InnerHeight, 50);
-                var marks = (LoadedTexture)GroundMapCompatibility.Property(state, "WaypointTexture")!;
+                var marks = (LoadedTexture)ImmersiveMapCompatibility.Property(state, "WaypointTexture")!;
                 api.Render.Render2DTexture(marks.TextureId, Bounds, 51);
             }
         }

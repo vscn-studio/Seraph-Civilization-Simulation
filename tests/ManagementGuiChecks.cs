@@ -69,13 +69,13 @@ internal static class ManagementGuiChecks
             click(admin,hint); capture(admin,"admin-settings-hover");
             check(hint.IsNowShown,"Hovering a setting label must display its detailed native tooltip above the form.");
             var inputs=(Dictionary<string,GuiElementTextInput>)AccessTools.Field(typeof(AdminSettingsWindow),"inputs").GetValue(admin)!;
-            inputs["Main.PaperMaps.MaxSheets"].SetValue("32");
+            inputs["Main.ModPolicy.ReportTimeoutSeconds"].SetValue("32");
             var bar=composer.GetScrollbar("scrollbar"); double y=buttons[0].Bounds.renderY;
             bar.CurrentYPosition=(float)Math.Max(0,container.Bounds.OuterHeight-container.Bounds.ParentBounds.InnerHeight); bar.TriggerChanged();
             check(buttons[0].Bounds.renderY==y,"Scrolling settings must keep the actions fixed.");
             capture(admin,"admin-settings-bottom");
             click(admin,buttons[0]);
-            check(sent.Last().Action=="save" && sent.Last().Revision=="r1" && JObject.Parse(sent.Last().Json)["Main"]!["PaperMaps"]!["MaxSheets"]!.Value<int>()==32,"Save must send edited typed values and the server revision.");
+            check(sent.Last().Action=="save" && sent.Last().Revision=="r1" && JObject.Parse(sent.Last().Json)["Main"]!["ModPolicy"]!["ReportTimeoutSeconds"]!.Value<int>()==32,"Save must send edited typed values and the server revision.");
             for(int i=1;i<buttons.Length;i++) click(admin,buttons[i]);
             check(sent.Skip(1).Select(p=>p.Action).SequenceEqual(new[]{"reload","defaults","refresh"}),"Footer actions must map to reload, defaults draft and refresh.");
         }

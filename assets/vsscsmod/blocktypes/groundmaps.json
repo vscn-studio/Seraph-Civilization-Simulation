@@ -1,14 +1,14 @@
 {
   "code": "groundmaps",
-  "class": "VscnGroundMap",
   "entityClass": "VscnGroundMap",
   "shape": { "base": "vsscsmod:block/groundmaps" },
+  "textures": { "all": { "base": "game:block/linen" } },
   "sidesolid": { "all": false },
   "sideopaque": { "all": false },
   "blockmaterial": "Cloth",
   "lightAbsorption": 0,
   "replaceable": 0,
   "collisionBoxes": [],
-  "selectionBoxes": [],
+  "selectionBoxes": [{ "x1": 0.25, "y1": 0, "z1": 0.25, "x2": 0.75, "y2": 0.125, "z2": 0.75 }],
   "drops": []
 }

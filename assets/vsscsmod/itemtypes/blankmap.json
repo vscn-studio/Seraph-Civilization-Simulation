@@ -1,0 +1,13 @@
+{
+  "code": "blankmap",
+  "class": "VsscsBlankMap",
+  "variantgroups": [{ "code": "material", "states": ["papyrus", "parchment"] }],
+  "storageFlags": 257,
+  "maxstacksize": 1,
+  "heldPriorityInteract": true,
+  "texture": { "base": "game:item/lore/map-blank" },
+  "guiTransformByType": {
+    "*-papyrus": { "scale": 0.75 },
+    "*-parchment": { "scale": 1 }
+  }
+}

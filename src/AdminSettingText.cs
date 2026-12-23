@@ -14,10 +14,8 @@ internal static class AdminSettingText
         Tribes|部落|控制部落创建规则。
         TribeAuthorization|部落授权|控制窗口授权及访客建造限制。
         Roster|成员 HUD|控制 Tab 成员列表的外观。
-        PaperMaps|纸质地图|控制地图可使用的纸张数量。
         Enabled|启用|启用或关闭本节功能。
         DisableVintageCanvasArtistClass|禁用画家职业|隐藏 Vintage Canvas 画家职业；需重启游戏和服务器。
-        MaxSheets|最多地图纸张|一张纸质地图允许使用的纸张数量，范围 2–256。
         Mode|校验模式|Whitelist 为白名单，Blacklist 为黑名单。
         IncludeServerMods|包含服务器模组|自动将服务器安装的模组加入校验规则。
         ReportTimeoutSeconds|报告超时（秒）|等待客户端提交模组报告的时间，范围 5–300 秒。
@@ -32,7 +30,6 @@ internal static class AdminSettingText
         ReincarnationOutsideRange|转生外移范围|转生出生点离领地边界的额外距离，单位格。
         AllowSoloCreation|允许单人创建|允许玩家独自成立部落，已获单人资格的部落保持该资格。
         BoundaryDisplayEnabled|显示领地边界|允许客户端显示部落领地边界。
-        HarvestTasksEnabled|领地实时农务任务|耕地作物成熟时自动显示收割任务。部落成员共享进度，收完后隐藏。
         ReinforcementPerLivingMember|每人加固强度|每名存活成员提供的建筑加固强度。
         ReinforcementMaximum|加固强度上限|部落建筑加固可达到的最高强度。
         ReinforcementRecoveryPerMemberPerMinute|每人每分钟恢复|每名存活成员每分钟恢复的加固强度。

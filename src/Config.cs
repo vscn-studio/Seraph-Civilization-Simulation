@@ -18,7 +18,6 @@ public sealed class VscnConfig
     public TribeConfig Tribes { get; set; } = new();
     public TribeAuthorizationConfig TribeAuthorization { get; set; } = new();
     public TribeRosterConfig Roster { get; set; } = new();
-    public PaperMapsConfig PaperMaps { get; set; } = new();
 
     public void Validate()
     {
@@ -28,7 +27,6 @@ public sealed class VscnConfig
         (TribeAuthorization ?? throw new ArgumentException("Missing authorization settings.")).Validate();
         (BuildingProtection ?? throw new ArgumentException("Missing building protection settings.")).Validate();
         Respawn.Validate();
-        (PaperMaps ?? throw new ArgumentException("Missing paper map settings.")).Validate();
         if (!Enum.IsDefined(ModPolicy.Mode) || !Enum.IsDefined(Clusters.AssignmentMode)) throw new ArgumentException("Invalid mode.");
         if (ModPolicy.ReportTimeoutSeconds is < 5 or > 300 || Respawn.ProtectionSeconds is < 0 or > 86400) throw new ArgumentException("Invalid timeout/protection seconds.");
         if (ModPolicy.Mods == null || Clusters.ManualClusters == null) throw new ArgumentException("Lists cannot be null.");
@@ -38,18 +36,6 @@ public sealed class VscnConfig
         }
         if (Clusters.TotalClusters is < 1 or > 200 || Clusters.GlobalRadius is < 1 or > 1000000 || Clusters.ClusterRadius is < 1 or > 10000 || Clusters.MaxPlayersPerCluster < 1 || Clusters.MinDistanceBetween < 0 || Clusters.LandValidationRadius is < 0 or > 1000 || Clusters.MinLandRatio < 0 || Clusters.MinLandRatio > 1 || Clusters.MinTemperature > Clusters.MaxTemperature) throw new ArgumentException("Invalid cluster layout settings.");
         if (Clusters.ManualClusters.Any(c => c == null || c.X < 0 || c.Z < 0)) throw new ArgumentException("Manual coordinates must be absolute world coordinates.");
-    }
-}
-
-public sealed class PaperMapsConfig
-{
-    public const int DefaultMaxSheets = 49;
-    public const int MaximumMaxSheets = 256;
-    public int MaxSheets { get; set; } = DefaultMaxSheets;
-
-    public void Validate()
-    {
-        if (MaxSheets is < 2 or > MaximumMaxSheets) throw new ArgumentException("PaperMaps.MaxSheets must be between 2 and 256.");
     }
 }
 
@@ -63,11 +49,6 @@ public sealed class TerritoryConfig
     [JsonIgnore] public BuildingTerritoryConfig Buildings { get; set; } = new();
     [JsonIgnore] public RectangularTerritoryConfig Rectangles { get; set; } = new();
     public bool BoundaryDisplayEnabled { get; set; } = true;
-    private bool? harvestTasksEnabled;
-    public bool HarvestTasksEnabled { get => harvestTasksEnabled ?? true; set => harvestTasksEnabled = value; }
-    // Import the previous opt-out without carrying a fixed quota into live tasks.
-    [JsonProperty("HarvestTaskTarget")]
-    private int LegacyHarvestTarget { set => harvestTasksEnabled ??= value != 0; }
     public int ReinforcementPerLivingMember { get; set; } = 10;
     public int ReinforcementMaximum { get; set; } = 200;
     public double ReinforcementRecoveryPerMemberPerMinute { get; set; } = 0.2;

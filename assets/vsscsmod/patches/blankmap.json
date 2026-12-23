@@ -1,0 +1,14 @@
+[
+  {
+    "op": "add", "path": "/creativeinventory", "value": { "general": ["*"], "items": ["*"], "tools": ["*"] },
+    "file": "vsscsmod:itemtypes/blankmap.json", "dependsOn": [{ "modid": "immersivemaps" }]
+  },
+  {
+    "op": "replace", "path": "/output/code", "value": "vsscsmod:blankmap-papyrus",
+    "file": "immersivemaps:recipes/grid/map-papyrus-recipe.json", "dependsOn": [{ "modid": "immersivemaps" }]
+  },
+  {
+    "op": "replace", "path": "/output/code", "value": "vsscsmod:blankmap-parchment",
+    "file": "immersivemaps:recipes/grid/map-parchment-recipe.json", "dependsOn": [{ "modid": "immersivemaps" }]
+  }
+]

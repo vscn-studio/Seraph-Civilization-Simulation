@@ -96,32 +96,32 @@ internal static class CivilizationManagementChecks
             check(writes.Count==0,"Denied requests must not even initialize configuration files.");
             Request(admin,new()); var initial=responses.Last();
             check(initial.Allowed && JObject.Parse(initial.Json)["Main"] is JObject && JObject.Parse(initial.Json)["Lore"] is JObject,"Administrator must receive both configuration files.");
-            var doc=JObject.Parse(initial.Json); doc["Main"]!["PaperMaps"]!["MaxSheets"]=32;
+            var doc=JObject.Parse(initial.Json); doc["Main"]!["ModPolicy"]!["ReportTimeoutSeconds"]=32;
             Request(admin,new(){Action="save",Json=doc.ToString(),Revision="stale"});
-            check(!responses.Last().ReplaceDraft && system.Config.PaperMaps.MaxSheets!=32,"Stale edits must be rejected without discarding the draft.");
-            doc["Main"]!["PaperMaps"]!["MaxSheets"]=1;
+            check(!responses.Last().ReplaceDraft && system.Config.ModPolicy.ReportTimeoutSeconds!=32,"Stale edits must be rejected without discarding the draft.");
+            doc["Main"]!["ModPolicy"]!["ReportTimeoutSeconds"]=1;
             Request(admin,new(){Action="save",Json=doc.ToString(),Revision=initial.Revision});
             check(!responses.Last().ReplaceDraft && writes.Count==1,"Invalid settings must fail before any configuration write.");
-            doc["Main"]!["PaperMaps"]!["MaxSheets"]=32;
+            doc["Main"]!["ModPolicy"]!["ReportTimeoutSeconds"]=32;
             Request(admin,new(){Action="save",Json=doc.ToString(),Revision=initial.Revision});
             var saved=responses.Last();
-            check(saved.ReplaceDraft && system.Config.PaperMaps.MaxSheets==32 && saved.Revision!=initial.Revision,"Save must apply settings and advance the concurrency revision.");
-            check(JObject.Parse(File.ReadAllText(Path.Combine(directory,ConfigMigration.Main)))["PaperMaps"]!["MaxSheets"]!.Value<int>()==32,"Save must persist the validated configuration.");
+            check(saved.ReplaceDraft && system.Config.ModPolicy.ReportTimeoutSeconds==32 && saved.Revision!=initial.Revision,"Save must apply settings and advance the concurrency revision.");
+            check(JObject.Parse(File.ReadAllText(Path.Combine(directory,ConfigMigration.Main)))["ModPolicy"]!["ReportTimeoutSeconds"]!.Value<int>()==32,"Save must persist the validated configuration.");
             int count=writes.Count;
             Request(admin,new(){Action="defaults"});
-            check(system.Config.PaperMaps.MaxSheets==32 && writes.Count==count && JObject.Parse(responses.Last().Json)["Main"]!["PaperMaps"]!["MaxSheets"]!.Value<int>()!=32,"Reset must remain a draft until explicitly saved.");
-            doc=JObject.Parse(saved.Json); doc["Main"]!["PaperMaps"]!["MaxSheets"]=40;
+            check(system.Config.ModPolicy.ReportTimeoutSeconds==32 && writes.Count==count && JObject.Parse(responses.Last().Json)["Main"]!["ModPolicy"]!["ReportTimeoutSeconds"]!.Value<int>()!=32,"Reset must remain a draft until explicitly saved.");
+            doc=JObject.Parse(saved.Json); doc["Main"]!["ModPolicy"]!["ReportTimeoutSeconds"]=40;
             failRules=true; Request(admin,new(){Action="save",Revision=saved.Revision,Json=doc.ToString()}); failRules=false;
-            check(!responses.Last().ReplaceDraft && system.Config.PaperMaps.MaxSheets==32 && JObject.Parse(File.ReadAllText(Path.Combine(directory,ConfigMigration.Main)))["PaperMaps"]!["MaxSheets"]!.Value<int>()==32,"Failed application must restore the previous runtime and disk configuration.");
+            check(!responses.Last().ReplaceDraft && system.Config.ModPolicy.ReportTimeoutSeconds==32 && JObject.Parse(File.ReadAllText(Path.Combine(directory,ConfigMigration.Main)))["ModPolicy"]!["ReportTimeoutSeconds"]!.Value<int>()==32,"Failed application must restore the previous runtime and disk configuration.");
             doc["Main"]!["UnknownSetting"]=true;
             bool rejected=false; try { AdminSettingsData.Parse(doc.ToString()); } catch { rejected=true; }
             check(rejected,"Unknown configuration keys must be rejected.");
             Request(admin,new(){Action="refresh"});
             check(responses.Last().Revision==saved.Revision,"Refresh must return the current authoritative runtime state.");
             var onDisk=JsonConvert.DeserializeObject<VscnConfig>(File.ReadAllText(Path.Combine(directory,ConfigMigration.Main)))!;
-            onDisk.PaperMaps.MaxSheets=48; File.WriteAllText(Path.Combine(directory,ConfigMigration.Main),JsonConvert.SerializeObject(onDisk));
+            onDisk.ModPolicy.ReportTimeoutSeconds=48; File.WriteAllText(Path.Combine(directory,ConfigMigration.Main),JsonConvert.SerializeObject(onDisk));
             Request(admin,new(){Action="reload"});
-            check(system.Config.PaperMaps.MaxSheets==48 && responses.Last().ReplaceDraft,"Hot reload must read settings from disk.");
+            check(system.Config.ModPolicy.ReportTimeoutSeconds==48 && responses.Last().ReplaceDraft,"Hot reload must read settings from disk.");
         }
         finally { ConfigMigration.ConfigDirectoryOverride=previous; Directory.Delete(directory,true); }
     }

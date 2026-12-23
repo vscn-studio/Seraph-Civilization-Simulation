@@ -40,7 +40,7 @@ public sealed partial class VscnCivilizationModSystem
         if (!AllowMapEdit(player)) { Reply(false, "map-edit-busy"); return; }
         if (player.Entity?.Alive != true || player.InventoryManager.ActiveHotbarSlotNumber != request.HotbarSlot
             || player.InventoryManager.ActiveHotbarSlot is not { Itemstack: { } stack } slot
-            || !RecordedPaperMap.IsPaperMap(stack) || GroundMapData.IsAtlas(stack)
+            || !RecordedPaperMap.IsPaperMap(stack) || LegacyMapBundle.IsStitched(stack)
             || ImmersiveMapCompatibility.Locked(stack)
             || !ImmersiveMapCompatibility.CanDraw(stack, player.InventoryManager.OffhandHotbarSlot)
             || ImmersiveMapCompatibility.Fingerprint(stack) != request.MapFingerprint

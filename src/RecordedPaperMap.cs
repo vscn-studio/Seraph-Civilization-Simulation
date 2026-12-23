@@ -123,9 +123,9 @@ internal sealed class PaperMapDrawingCompatibility : IDisposable
             users++;
         }
     }
-    private static void AfterDraw(ItemStack map, EntityAgent byEntity)
+    private static void AfterDraw(ItemStack map, EntityAgent byEntity, bool __runOriginal)
     {
-        if (byEntity.World.Side == EnumAppSide.Server && !GroundMapData.IsAtlas(map)
+        if (__runOriginal && byEntity.World.Side == EnumAppSide.Server && !LegacyMapBundle.IsStitched(map)
             && !map.Attributes.HasAttribute(MapDrawingDocument.Attribute))
         {
             map.Attributes.RemoveAttribute(RecordedPaperMap.Attribute);
