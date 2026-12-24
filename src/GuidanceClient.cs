@@ -12,6 +12,8 @@ namespace SeraphCivilizationSimulation;
 public sealed partial class VscnClientModSystem
 {
     private GuidanceWindow? guidance;
+    private GuidanceBookmarks? bookmarks;
+    private string? authNotice;
     private GuidancePacket? pendingGuidance;
     private bool guidanceAccepted;
     private (CharacterSystem System, IClientPlayer Player)? deferredCharacterJoin;
@@ -31,6 +33,12 @@ public sealed partial class VscnClientModSystem
         if (capi != null)
         {
             capi.Event.PauseResume += OnGuidancePauseResume;
+            if (capi.ModLoader.IsModEnabled("launchergoauth"))
+            {
+                authNotice = "auth-hint";
+                capi.Event.InGameError += OnGuidanceError;
+                capi.Event.ChatMessage += OnGuidanceChat;
+            }
             reinforcementListener = capi.Event.RegisterGameTickListener(_ =>
             { TryShowGuidance(); RequestTribeReinforcement(); }, 250);
         }
@@ -58,15 +66,26 @@ public sealed partial class VscnClientModSystem
         // initialized. Their IsOpened overrides are not safe to query for logging.
         capi?.Logger.Notification("Seraph Civilization Simulation guidance received: required={0}, ready={1}, playerReady={2}, paused={3}",
             packet.Required, ready, capi.PlayerReadyFired, capi.IsGamePaused);
-        if (!packet.Required)
-        {
-            if (ready) pendingGuidance = null;
-            guidance?.Release(); guidance = null;
-            if (ready && capi != null) OnLivesReset(new() { LivesLeft = packet.LivesLeft });
-            ResumeCharacterJoin();
-            return;
-        }
         TryShowGuidance();
+    }
+
+    // LauncherGoAuth uses both serverauth in-game errors and system chat.
+    // Keep only a localized notice key. Never copy a sign-in URL into the dialogue or save.
+    private void OnGuidanceError(object sender, string code, string text)
+    {
+        if (code == "serverauth") authNotice = "auth";
+    }
+
+    private void OnGuidanceChat(int group, string message, EnumChatType type, string data)
+    {
+        if (guidanceAccepted && guidance == null) return;
+        if (type is not (EnumChatType.Notification or EnumChatType.CommandError or EnumChatType.CommandSuccess)) return;
+        bool Contains(params string[] cues) => cues.Any(cue => message.Contains(cue, StringComparison.OrdinalIgnoreCase));
+        if (Contains("登录成功", "注册成功", "认证成功", "已通过服务器认证", "Signed in successfully", "Signed in with", "Registration complete"))
+            authNotice = null;
+        else if (Contains("认证", "登录", "OAuth2", "serverauth", "sign in", "sign-in", "authentication", "/login", "/register", "密码错误", "incorrect password"))
+            authNotice = type == EnumChatType.CommandError || Contains("错误", "失败", "缺少", "不可用", "不完整", "无法", "failed", "missing", "unavailable", "could not", "returned no")
+                ? "auth-error" : Contains("浏览器", "browser") ? "auth-browser" : "auth";
     }
 
     private void OnGuidancePauseResume(bool paused)
@@ -77,13 +96,28 @@ public sealed partial class VscnClientModSystem
 
     private void TryShowGuidance()
     {
-        ResumeCharacterJoin();
-        if (!ready || capi == null || (pendingGuidance == null && guidance == null)) return;
+        if (!ready || capi == null) return;
+        if (guidance?.Finished == true)
+        {
+            bookmarks?.Save(null);
+            guidance.Release();
+            guidance = null;
+        }
+        if (pendingGuidance == null && guidance == null) { ResumeCharacterJoin(); return; }
+        bookmarks ??= new(capi);
         if (pendingGuidance is { Required: false } accepted)
         {
             pendingGuidance = null;
             OnLivesReset(new() { LivesLeft = accepted.LivesLeft });
-            return;
+            if (guidance != null) guidance.Accept();
+            else if (bookmarks.Current?.Page == "farewell")
+                guidance = new(capi, accepted, _ => { }, bookmarks, authNotice);
+            else
+            {
+                bookmarks.Save(null);
+                ResumeCharacterJoin();
+                return;
+            }
         }
         // CharacterSystem's join callback is deferred before it can pause the local
         // server. Name confirmation therefore works before native character creation.
@@ -92,14 +126,16 @@ public sealed partial class VscnClientModSystem
         { guidance?.Suspend(); return; }
         if (pendingGuidance is not { } packet)
         {
+            guidance?.SetAuthNotice(authNotice);
             if (guidance != null && !guidance.IsOpened()) guidance.TryOpen();
             return;
         }
         pendingGuidance = null;
         OnLivesReset(new() { LivesLeft = packet.LivesLeft });
-        if (guidance != null && guidance.Nonce == packet.Nonce) guidance.Update(packet);
+        if (guidance != null && !guidance.SayingGoodbye && guidance.Nonce == packet.Nonce) guidance.Update(packet);
         else
         {
+            guidance?.Remember();
             guidance?.Release();
             guidance = new(capi, packet, decision =>
             {
@@ -107,26 +143,34 @@ public sealed partial class VscnClientModSystem
                 capi.Logger.Notification("Seraph Civilization Simulation guidance submitted: agree={0}, playerReady={1}, paused={2}",
                     decision.Agree, capi.PlayerReadyFired, capi.IsGamePaused);
                 channel!.SendPacket(decision);
-            });
+            }, bookmarks, authNotice);
         }
         if (!guidance.IsOpened()) guidance.TryOpen();
     }
 
     private void LeaveGuidance()
-    { guidance?.Release(); guidance = null; pendingGuidance = null; guidanceAccepted = false; deferredCharacterJoin = null; civilizationLives = null; selectedReinforcement = null; }
+    {
+        if (guidance?.Finished == true) bookmarks?.Save(null);
+        else guidance?.Remember();
+        guidance?.Release();
+        guidance = null; bookmarks = null; authNotice = null; pendingGuidance = null;
+        guidanceAccepted = false; deferredCharacterJoin = null; civilizationLives = null; selectedReinforcement = null;
+    }
 
     private static bool BeforeCharacterJoin(CharacterSystem __instance, IClientPlayer byPlayer, ICoreClientAPI ___capi)
     {
         var client = guidanceClient;
         if (client == null || !ReferenceEquals(client.capi, ___capi)
-            || byPlayer.PlayerUID != ___capi.World.Player.PlayerUID || client.guidanceAccepted) return true;
+            || byPlayer.PlayerUID != ___capi.World.Player.PlayerUID
+            || (client.guidanceAccepted && client.guidance == null && client.pendingGuidance == null)) return true;
         client.deferredCharacterJoin = (__instance, byPlayer);
         return false;
     }
 
     private void ResumeCharacterJoin()
     {
-        if (!ready || !guidanceAccepted || deferredCharacterJoin is not { } join || capi?.IsGamePaused != false) return;
+        if (!ready || !guidanceAccepted || guidance != null || pendingGuidance != null
+            || deferredCharacterJoin is not { } join || capi?.IsGamePaused != false) return;
         deferredCharacterJoin = null;
         AccessTools.Method(typeof(CharacterSystem), "Event_PlayerJoin").Invoke(join.System, [join.Player]);
     }

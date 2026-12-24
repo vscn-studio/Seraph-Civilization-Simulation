@@ -1,6 +1,22 @@
 # 更新日志 / Changelog
 
-本文记录 1.0.0 至 1.0.11 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.11 使用首次本地打包日期。
+本文记录 1.0.0 至 1.0.12 的版本更新。日期按北京时间计算，1.0.0 至 1.0.5 使用 ModDB 发布日期，1.0.6 至 1.0.12 使用首次本地打包日期。
+
+## 1.0.12 — 2026-12-24
+
+**中文**
+- 起名前新增管理员杰克（HansJack）的动画开场。杰克以原版玩家半身模型出现在左侧，使用原版说话声，随台词变换动作。点击他时，他会闪避并露出不同表情。开场服装不影响玩家装备。
+- 12 页中英文对话介绍百人文明模拟愿景、核心模组、智人模式、默认限制和新手教程。可直接复制服务器 QQ 群号、社区和 Wiki 网址。
+- 黑色背景下的底部全宽对话框会随内容调整高度，用不同颜色标出重点、按键和链接，并显示阅读进度。安装 LauncherGoAuth 时，对话框内会显示认证提醒。
+- 支持逐字显示、整句快进、回看和跳过介绍。断线后按世界和玩家恢复阅读进度。
+- 在杰克右侧填写游戏名。回看、暂停、调整分辨率或姓名校验失败时保留输入。服务器确认后，杰克会道别，随后进入原版角色创建流程。
+
+**English**
+- Server admin Jack (HansJack) introduces the modpack before you choose a name. He appears waist-up on the left, using the game's player model and voice. He gestures as he speaks and dodges with different expressions when clicked. His outfit leaves your equipment unchanged.
+- The 12-page introduction is available in Chinese and English. It covers the vision for a hundred-player civilization simulation, key mods, the Homo sapiens preset, default restrictions and the tutorial. You can copy the server QQ group number and the community and wiki links.
+- A full-width dialogue box at the bottom of a black screen expands to fit the text. It shows reading progress, highlights key terms, controls and links, and displays sign-in reminders when LauncherGoAuth is installed.
+- Read the dialogue as it appears, reveal the full line, go back or skip the introduction. After a disconnect, you resume where you left off for that player and world.
+- Enter your name to the right of Jack. Your draft survives going back, pausing, resizing the window and validation errors. Once the server confirms your name, Jack says goodbye and the game's character creator opens.
 
 ## 1.0.11 — 2026-12-23
 

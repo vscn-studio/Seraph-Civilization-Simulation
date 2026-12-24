@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using Cairo;
@@ -9,6 +9,7 @@ using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Config;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
+using Vintagestory.API.Util;
 using SeraphCivilizationSimulation;
 using Path = System.IO.Path;
 
@@ -25,6 +26,113 @@ internal static class NativeGuiChecks
     private sealed class PortraitRenderer(Entity entity, ICoreClientAPI api) : EntityRenderer(entity, api)
     {
         public override void Dispose() { }
+    }
+
+    private sealed class TestVoice(Entity entity) : EntityTalkUtil(null!, entity, false)
+    {
+        internal List<EnumTalkType> Calls { get; } = [];
+        public override void Talk(EnumTalkType type) => Calls.Add(type);
+    }
+
+    private static EntityProperties CheckGuidanceAnimations(string game, ILogger logger, EntityPlayer entity, Action<bool, string> check)
+    {
+        string root = Path.Combine(game, "assets/game");
+        var shape = JsonConvert.DeserializeObject<Shape>(File.ReadAllText(Path.Combine(root, "shapes/entity/humanoid/seraph-faceless.json")))!;
+        Shape Face(string code) => JsonConvert.DeserializeObject<Shape>(
+            File.ReadAllText(Path.Combine(root, GuidanceExpressions.Directory, code + ".json")))!;
+        var neutral = Face("neutral");
+        shape.StepParentShape(neutral, "skinpart-", "neutral", "player", logger, (_, _) => { });
+        shape.InitForAnimations(logger, "player", "head");
+        var player = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(root, "entities/humanoid/player.json")));
+        var animations = player["client"]!["animations"]!.ToObject<AnimationMetaData[]>()!
+            .GroupBy(a => a.Code).ToDictionary(g => g.Key, g => g.First().Init());
+        var original = new ClientAnimator(() => 1, shape.Animations, shape.Elements, shape.JointsById);
+        int headJoint = shape.GetElementByName("Head").JointId;
+        using var expressions = new GuidanceExpressions();
+        var faces = new List<float[]>();
+        foreach (string code in GuidanceExpressions.Reactions)
+        {
+            expressions.React();
+            var face = Face(code);
+            var changed = GuidanceExpressions.ReplaceFace(original, headJoint, face, logger);
+            var head = GuidanceOutfit.MakeMesh(new Vintagestory.Client.NoObf.ShapeTesselator(null, null, null, null),
+                changed, new Size2i(64, 152), new TextureAtlasPosition { x2 = 1, y2 = 1, atlasTextureId = 42 });
+            var vertices = head.xyz.Take(head.VerticesCount * 3).ToArray();
+            check(expressions.Current == code && changed.GetElementByName("skinpart-eyesroot") == face.Elements.Single()
+                && shape.GetElementByName("skinpart-eyesroot") == neutral.Elements.Single()
+                && head.VerticesCount > 24 && head.CustomInts.Values.Take(head.VerticesCount).All(id => id == headJoint)
+                && !faces.Any(previous => previous.SequenceEqual(vertices)), "Distinct isolated facial geometry for " + code);
+            faces.Add(vertices);
+            expressions.Advance(1.2f);
+            check(expressions.Current == null, "Return to the original face after " + code);
+        }
+        string survival = Path.Combine(game, "assets/survival");
+        Shape OutfitPart(string file) => JsonConvert.DeserializeObject<Shape>(
+            File.ReadAllText(Path.Combine(survival, GuidanceOutfit.Shapes, file + ".json")))!;
+        var sleeves = OutfitPart("longsleeve");
+        var collar = OutfitPart("collar-longsleeve-fancy");
+        var coat = GuidanceOutfit.Fit(original, sleeves, collar, logger);
+        var clothMesh = GuidanceOutfit.MakeMesh(new Vintagestory.Client.NoObf.ShapeTesselator(null, null, null, null),
+            coat, new Size2i(56, 112), new TextureAtlasPosition { x2 = 1, y2 = 1, atlasTextureId = 42 });
+        check(clothMesh.VerticesCount > 0 && clothMesh.CustomInts.Count == clothMesh.VerticesCount
+            && clothMesh.CustomFloats.Count == clothMesh.VerticesCount && clothMesh.TextureIds.Contains(42)
+            && clothMesh.Uv.Take(clothMesh.VerticesCount * 2).All(v => v >= 0 && v <= 1),
+            "The native tesselator should produce a textured jointed garment for the GUI shader.");
+        check(File.Exists(Path.Combine(survival, "textures", GuidanceOutfit.Robe + ".png"))
+            && coat.TextureSizes["introduction-uover"].SequenceEqual(new[] { 28, 56 })
+            && shape.GetElementByName("UpperTorso").HasFaces() && !coat.GetElementByName("UpperTorso").HasFaces(),
+            "The robe needs its own texture and mesh without mutating or duplicating the player's body.");
+        foreach (var piece in sleeves.Elements.Concat(collar.Elements))
+        {
+            var parent = shape.GetElementByName(piece.StepParentName);
+            check(parent.JointId > 0 && piece.JointId == parent.JointId && parent.Children?.Contains(piece) != true
+                && clothMesh.CustomInts.Values.Take(clothMesh.VerticesCount).Contains(parent.JointId)
+                && piece.ParentElement == coat.GetElementByName(piece.StepParentName)
+                && !piece.StepParentName!.StartsWith("UpperFoot"), "Wrong portrait clothing joint for " + piece.Name);
+        }
+        var portrait = new GuidancePortrait();
+        foreach (string action in new[] { "wave", "cheer", "lookaround", "headscratch", "nod", "shrug", "bow" })
+        {
+            var preview = portrait.Animate(original, animations, action, .03f);
+            float[] start = (float[])preview.Matrices.Clone();
+            for (int i = 0; i < 10; i++) portrait.Animate(original, animations, action, .03f);
+            check(preview.GetAnimationState(action).Active && preview.GetAnimationState("idle1").Active
+                && !start.SequenceEqual(preview.Matrices) && preview.Matrices.All(float.IsFinite) && original.ActiveAnimationCount == 0,
+                "The preview must animate the native player skeleton independently for " + action);
+            // Sample the corners of the head and arms throughout each gesture.
+            double high = 0, low = double.MaxValue, left = 0, right = 0, legs = 0;
+            var sample = new GuidancePortrait();
+            for (int frame = 0; frame < 110; frame++)
+            {
+                var rig = sample.Animate(original, animations, action, .03f);
+                foreach (string bone in new[] { "Head", "UpperArmR", "UpperArmL", "LowerArmR", "LowerArmL", "UpperFootR", "UpperFootL" })
+                {
+                    var pose = rig.GetPosebyName(bone);
+                    var e = pose.ForElement;
+                    var m = pose.AnimModelMatrix;
+                    for (int corner = 0; corner < 8; corner++)
+                    {
+                        double Dim(int d) => (corner & (1 << d)) == 0 ? 0 : (e.To![d] - e.From![d]) / 16;
+                        double Coord(int d) => m[d] * Dim(0) + m[d + 4] * Dim(1) + m[d + 8] * Dim(2) + m[d + 12];
+                        if (bone.StartsWith("UpperFoot")) { legs = Math.Max(legs, Coord(1)); continue; }
+                        high = Math.Max(high, Coord(1));
+                        if (bone == "Head") low = Math.Min(low, Coord(1));
+                        foreach (double yaw in new[] { .145, .215 })
+                        {
+                            double x = Math.Sin(yaw) * (Coord(0) - .5) - Math.Cos(yaw) * (Coord(2) - .5);
+                            left = Math.Min(left, x); right = Math.Max(right, x);
+                        }
+                    }
+                }
+            }
+            double halfWidth = (action == "nod" ? GuidancePortrait.NamingWidth : GuidancePortrait.FrameWidth) / 2;
+            check(legs < GuidancePortrait.Waist && low > GuidancePortrait.Waist && high < GuidancePortrait.FrameHeight + GuidancePortrait.Waist
+                && left > -halfWidth && right < halfWidth, $"Incorrect waist-up crop for {action}, legs reach {legs:F3}.");
+        }
+        entity.TpAnimManager.Animator = original;
+        var renderer = (EntityRenderer)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(
+            typeof(Vintagestory.GameContent.EntityPlayerShapeRenderer));
+        return new EntityProperties { EyeHeight = 1.7, Client = new([], new()) { Renderer = renderer, AnimationsByMetaCode = animations } };
     }
     public static void Run(Action<bool, string> check)
     {
@@ -55,6 +163,8 @@ internal static class NativeGuiChecks
         var textureDraws = new List<(int Id, double X, double Y, double Width, double Height, float Depth)>();
         int escapedItemRenders = 0;
         var renderedPortraitClips = new List<ElementBounds?>();
+        double portraitFeet = 0, portraitUnit = 0, portraitCenter = 0;
+        IAnimator? renderedAnimator = null;
         var renderedItemStacks = new List<(ItemSlot Slot, bool ShowQuantity, float Size)>();
         var openedLinks = new List<string>();
         var registeredRenderers = new HashSet<IRenderer>();
@@ -158,8 +268,18 @@ internal static class NativeGuiChecks
                     .ToList();
             return m.Name is "Get" or "TryGet" && a?[0] is AssetLocation loc ? ReadAsset(loc) : null;
         });
+        float guiAlphaTest = 0;
+        var guiShader = Proxy.Make<IShaderProgram>((m, a) =>
+        {
+            if (m.Name == "HasUniform") return a?[0] as string == "alphaTest";
+            if (m.Name == "Uniform" && a?[0] as string == "alphaTest") guiAlphaTest = (float)a[1]!;
+            return null;
+        });
         var render = Proxy.Make<IRenderAPI>((m, a) =>
         {
+            // InventoryItemRenderer.RenderEntityToGui leaves this cutoff on the shared GUI shader.
+            if (m.Name == "RenderEntityToGui") guiAlphaTest = .1f;
+            if (m.Name == "get_CurrentActiveShader") return guiShader;
             if (m.Name == "LoadOrUpdateTextureFromBgra")
             {
                 var into = (LoadedTexture)a![3]!;
@@ -177,14 +297,26 @@ internal static class NativeGuiChecks
                 if (captureContext != null && slot.Inventory.GetType().Name == "EconomyPreviewInventory"
                     && (scissorStack.Count == 0 || scissorStack.Peek().fixedWidth > 80)) escapedItemRenders++;
             }
-            if (m.Name == "Render2DTexturePremultipliedAlpha" && a?[0] is int markerId) renderedMarkers.Add(markerId);
+            if (m.Name == "Render2DTexturePremultipliedAlpha" && a?[0] is int markerId)
+            {
+                if (scenario.StartsWith("guidance-") && renderedAnimator != null)
+                    check(guiAlphaTest == 0, "The portrait's alpha cutoff must not discard antialiased dialogue pixels.");
+                renderedMarkers.Add(markerId);
+            }
             if (m.Name == "Render2DTexturePremultipliedAlpha" && a?[0] is int drawId)
                 textureDraws.Add(a[1] is ElementBounds drawBounds
                     ? (drawId, drawBounds.renderX, drawBounds.renderY, drawBounds.OuterWidth, drawBounds.OuterHeight, Convert.ToSingle(a[2]))
                     : (drawId, Convert.ToDouble(a[1]), Convert.ToDouble(a[2]), Convert.ToDouble(a[3]), Convert.ToDouble(a[4]), Convert.ToSingle(a[5])));
             if (captureContext != null)
             {
-                if (m.Name == "RenderEntityToGui") renderedPortraitClips.Add(scissorStack.TryPeek(out var portraitClip) ? portraitClip : null);
+                if (m.Name == "RenderEntityToGui")
+                {
+                    renderedPortraitClips.Add(scissorStack.TryPeek(out var portraitClip) ? portraitClip : null);
+                    renderedAnimator = ((EntityPlayer)a![1]!).TpAnimManager.Animator;
+                    portraitUnit = (float)a[6]! * ((EntityPlayer)a[1]!).Properties.Client.Size;
+                    portraitCenter = (double)a[2]! + (float)a[6]!;
+                    portraitFeet = (double)a[3]! + 2 * (float)a[6]!;
+                }
                 if (m.Name == "PushScissor")
                 {
                     var clip = (ElementBounds)a![0]!;
@@ -328,8 +460,10 @@ internal static class NativeGuiChecks
         var goodsPreview = new EconomyItemView { Key = "wood", Name = "木柴", Code = goodsItem.Code.ToString(), Count = 32, Stack = displayStack.ToBytes() };
         var gridRecipes = new List<GridRecipe>();
         var recipeRandom = new Random(123);
+        string introWorld = "intro-test";
         var world = Proxy.Make<IClientWorldAccessor>((m, a) => m.Name switch
         { "get_GridRecipes" => gridRecipes, "get_Rand" => recipeRandom,
+            "get_SavegameIdentifier" => introWorld,
             "get_Collectibles" => new List<CollectibleObject> { goodsItem,coinItem,silverItem },
             "get_Player" => player, "PlayerByUid" => a?[0] as string == "chief" ? player : null, "get_Config" => worldConfig,
             "GetItem" => a?[0] is AssetLocation coreCode && coreCode == coreItem.Code ? coreItem
@@ -347,8 +481,10 @@ internal static class NativeGuiChecks
             ["map-rotate-reverse-hk"] = new() { CurrentMapping = new() { KeyCode = (int)GlKeys.R, Shift = true } }
         };
         var slotHoverEvents = new List<(string Event, ItemSlot Slot)>();
+        string? clipboard = null;
         var inputApi = Proxy.Make<IInputAPI>((m, a) =>
         {
+            if (m.Name == "set_ClipboardText") clipboard = (string)a![0]!;
             if (m.Name is "TriggerOnMouseEnterSlot" or "TriggerOnMouseLeaveSlot") slotHoverEvents.Add((m.Name, (ItemSlot)a![0]!));
             return m.Name switch
             {
@@ -359,8 +495,11 @@ internal static class NativeGuiChecks
         });
         var handbookLinks = new List<string>();
         var linkProtocols = new Dictionary<string,Action<LinkTextComponent>> { ["handbook"] = link => handbookLinks.Add(link.Href) };
+        string progressJson = "{}";
         api = Proxy.Make<ICoreClientAPI>((m, a) => m.Name switch
         { "get_PlayerReadyFired" => playerReady, "get_IsGamePaused" => gamePaused,
+            "LoadModConfig" when a?[0] as string == "SeraphCivilizationDialogue.json" => JsonConvert.DeserializeObject<Dictionary<string, GuidancePosition>>(progressJson),
+            "StoreModConfig" when a?[1] as string == "SeraphCivilizationDialogue.json" => progressJson = JsonConvert.SerializeObject(a[0]),
             "get_LinkProtocols" => linkProtocols, "get_Gui" => gui, "get_Render" => render, "get_Assets" => assets, "get_Logger" => logger, "get_World" => world, "get_Input" => inputApi, "get_Event" => events, "get_ClassRegistry" => registry, _ => null });
         icons = new IconUtil(api);
         RuntimeEnv.GUIScale = 1;
@@ -374,9 +513,100 @@ internal static class NativeGuiChecks
         scenario = "guidance-welcome";
         var welcome = new GuidanceWindow(api, guidancePacket, guidanceDecisions.Add);
         welcome.TryOpen();
+        check(welcome.SingleComposer.GetElement("game-name") == null &&
+            welcome.SingleComposer.GetStaticText("speaker").GetText() == "杰克（HansJack）", "Begin with Jack, before name entry.");
+        welcome.OnRenderGUI(.2f);
+        var firstLine = (GuidanceLine)welcome.SingleComposer.GetElement("line-0");
+        check(firstLine.Revealed > 0 && firstLine.Revealed < firstLine.End && firstLine.Font.UnscaledFontsize >= 22,
+            "Dialogue should reveal progressively at an enlarged reading size.");
+        void CheckDialogueInk(GuidanceLine line)
+        {
+            var texture = (LoadedTexture)typeof(GuidanceLine).GetField("texture", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(line)!;
+            var image = textures[texture.TextureId];
+            image.Flush();
+            var data = image.Data;
+            bool Ink(int row) => data.AsSpan(row * image.Stride, image.Width * 4).ContainsAnyExcept((byte)0);
+            check(!Ink(0) && !Ink(1) && !Ink(image.Height - 1) && !Ink(image.Height - 2)
+                && Enumerable.Range(2, image.Height - 4).Any(Ink) && image.Height >= line.Bounds.InnerHeight + 4,
+                $"Glyphs need clear pixels above and below at scale {RuntimeEnv.GUIScale} for {line.Text}.");
+            bool premultiplied = true;
+            for (int p = 0; p < data.Length; p += 4)
+                if (Math.Max(data[p], Math.Max(data[p + 1], data[p + 2])) > data[p + 3]) { premultiplied = false; break; }
+            check(premultiplied, "Text cannot carry LCD color fringes that the GUI shader discards.");
+            int visible = line.Revealed;
+            line.Revealed = line.End - 1;
+            line.RenderInteractiveElements(0);
+            line.Revealed = visible;
+            var reveal = (ElementBounds)typeof(GuidanceLine).GetField("clip", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(line)!;
+            var draw = textureDraws.Last();
+            check(draw.Id == texture.TextureId && draw.Height == image.Height && draw.Y == Math.Round(draw.Y)
+                && reveal.renderY + 1 <= draw.Y && reveal.renderY + reveal.InnerHeight >= draw.Y + draw.Height + 1,
+                "The typewriter clip must clear both edges of the pixel-aligned text quad.");
+        }
+        CheckDialogueInk(firstLine);
+        ClickElement(welcome, firstLine);
+        var initialProperties = playerEntity.Properties;
+        var properties = CheckGuidanceAnimations(game, logger, playerEntity, check);
+        var worldAnimator = playerEntity.TpAnimManager.Animator;
+        typeof(EntityPlayer).GetProperty(nameof(EntityPlayer.Properties))!.SetValue(playerEntity, properties);
         Capture(welcome);
+        check(renderedAnimator != worldAnimator && renderedAnimator?.GetAnimationState("wave").Active == true
+            && playerEntity.TpAnimManager.Animator == worldAnimator, "Render the preview pose only during the GUI draw.");
+        check(firstLine.Revealed == new System.Globalization.StringInfo(translations["intro-welcome"]).LengthInTextElements
+            && renderedPortraitClips.Last() is { } stage &&
+            stage.renderX + stage.OuterWidth / 2 < frameWidth / 2 && stage.renderY + stage.OuterHeight <= welcome.SingleComposer.Bounds.renderY + 1,
+            "Click should reveal the line and keep Jack above the dialogue on the left.");
+        check(portraitCenter <= frameWidth * .30 && portraitCenter > .8 * portraitUnit
+            && Math.Abs(portraitFeet - welcome.SingleComposer.Bounds.renderY - GuidancePortrait.Waist * portraitUnit) < 1
+            && portraitUnit > frameHeight * .5, "Use a close waist-up shot above the dialogue.");
+        double origin = portraitCenter;
+        ClickAt(welcome, 12, 12);
+        welcome.OnRenderGUI(.03f);
+        check(!renderedAnimator!.GetAnimationState("hurt").Active, "Black space cannot trigger a dodge.");
+        ClickAt(welcome, origin - .05 * portraitUnit, portraitFeet - 1.7 * portraitUnit);
+        welcome.OnRenderGUI(.09f);
+        Capture(welcome);
+        check(renderedAnimator!.GetAnimationState("hurt").Active && portraitCenter > origin + .03 * portraitUnit
+            && welcome.SingleComposer.GetStaticText("page").GetText() == "1 / 12" && worldAnimator.ActiveAnimationCount == 0,
+            "Clicking the left side of the head should make Jack flinch right without advancing the page.");
+        ClickAt(welcome, portraitCenter + .06 * portraitUnit, portraitFeet - 1.32 * portraitUnit);
+        welcome.OnRenderGUI(.08f);
+        Capture(welcome);
+        check(portraitCenter > origin + .05 * portraitUnit, "Rapid clicks should not reverse or restart a dodge.");
+        for (int i = 0; i < 13; i++) welcome.OnRenderGUI(.08f);
+        Capture(welcome);
+        check(Math.Abs(portraitCenter - origin) < 1 && !renderedAnimator!.GetAnimationState("hurt").Active,
+            "The dodge should end and return to the same dialogue.");
         check(!welcome.TryClose(), "Guidance modal must not be bypassed by closing or Escape.");
-        var wc = welcome.SingleComposer;
+        welcome.OnKeyDown(new() { KeyCode = (int)GlKeys.Space });
+        check(welcome.SingleComposer.GetStaticText("page").GetText() == "2 / 12", "Space advances completed text.");
+        ClickElement(welcome, welcome.SingleComposer.GetButton("back"));
+        check(welcome.SingleComposer.GetStaticText("page").GetText() == "1 / 12", "Back returns to the previous page.");
+        ClickElement(welcome, welcome.SingleComposer.GetButton("skip"));
+        check(guidanceDecisions.Count == 0, "Skipping must never submit the form.");
+        foreach (var size in new[] { (1920, 1080, 1f), (3440, 1440, 1.5f), (1440, 900, 1.125f), (1406, 1179, 1.125f), (1280, 800, 1f) })
+        {
+            (frameWidth, frameHeight, RuntimeEnv.GUIScale) = size;
+            scenario = frameWidth == 1280 ? "guidance-name" : $"guidance-name-{frameWidth}";
+            welcome.OnRenderGUI(5);
+            Capture(welcome);
+            var prompt = welcome.NamePanel!.Bounds;
+            var textBox = welcome.SingleComposer.Bounds;
+            var actor = renderedPortraitClips.Last()!;
+            var firstWords = welcome.SingleComposer.GetElement("line-0").Bounds;
+            check(textBox.OuterHeight >= Math.Max(211 * RuntimeEnv.GUIScale, frameHeight * .25) - 1
+                && firstWords.renderY <= frameHeight * .83 && firstWords.renderY >= textBox.renderY,
+                $"Dialogue should keep its original reading area and lift short lines at {size}.");
+            CheckDialogueInk((GuidanceLine)welcome.SingleComposer.GetElement("line-0"));
+            double separation = prompt.renderX - (actor.renderX + actor.OuterWidth);
+            double shoulder = portraitFeet - 1.56 * portraitUnit;
+            check(separation > 0 && separation <= 16 * RuntimeEnv.GUIScale && portraitCenter <= frameWidth * .24
+                && prompt.renderX + prompt.OuterWidth <= frameWidth * .94 + 1
+                && Math.Abs(prompt.renderY + prompt.OuterHeight / 2 - shoulder) < 2
+                && prompt.renderY + prompt.OuterHeight < textBox.renderY,
+                $"The name panel should sit beside Jack's shoulder at {size}, gap {separation}, shoulder {shoulder}, panel {prompt.renderY}.");
+        }
+        var wc = welcome.NamePanel!;
         var nameBackground = wc.GetElement("name-background");
         check(nameBackground?.GetType() == typeof(GuiElementDialogBackground)
             && !(bool)typeof(GuiElementDialogBackground).GetField("withTitlebar", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(nameBackground)!,
@@ -387,7 +617,26 @@ internal static class NativeGuiChecks
             && wc.GetElement("decline") == null && wc.GetElement("rules-content") == null,
             "Name entry must display the server title and name label without rules or a decline control.");
         gameNameInput.SetValue("王文明_2026");
+        origin = portraitCenter;
+        ClickAt(welcome, origin + .06 * portraitUnit, portraitFeet - 1.32 * portraitUnit);
+        welcome.OnRenderGUI(.08f);
+        Capture(welcome);
+        check(portraitCenter < origin - .03 * portraitUnit && renderedAnimator!.GetAnimationState("hurt").Active
+            && gameNameInput.GetText() == "王文明_2026" && guidanceDecisions.Count == 0,
+            "Clicking Jack's right side during naming should dodge left and leave the draft alone.");
+        typeof(EntityPlayer).GetProperty(nameof(EntityPlayer.Properties))!.SetValue(playerEntity, initialProperties);
+        playerEntity.TpAnimManager.Animator = null;
+        ClickElement(welcome, welcome.SingleComposer.GetButton("back"));
+        for (int i = 0; i < 3; i++)
+        {
+            ClickElement(welcome, welcome.SingleComposer.GetButton("copy"));
+            check(clipboard == new[] { "https://vintagestory.top/", "1125824445", "https://vscn-studio.github.io/Civilization-Simulation-Wiki/" }[i],
+                "Copy the exact community, QQ and wiki details.");
+            if (i < 2) ClickElement(welcome, welcome.SingleComposer.GetButton("back"));
+        }
+        ClickElement(welcome, welcome.SingleComposer.GetButton("skip"));
         typeof(GuidanceWindow).GetMethod("Choose", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(welcome, [true]);
+        wc = welcome.NamePanel!;
         check(guidanceDecisions is [{ Agree: true, GameName: "王文明_2026", Nonce: "native-guidance" }],
             "Guidance must submit the single game name and its server challenge.");
         typeof(GuidanceWindow).GetMethod("Choose", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(welcome, [true]);
@@ -401,24 +650,68 @@ internal static class NativeGuiChecks
             "Resuming guidance must preserve its pending decision and name while still requiring server confirmation.");
         frameWidth = 1000; frameHeight = 700; RuntimeEnv.GUIScale = 1.25f;
         welcome.OnRenderGUI(0);
-        check(welcome.SingleComposer.GetStaticText("name-title").GetText() == guidancePacket.Title
-            && welcome.SingleComposer.GetTextInput("game-name").GetText() == "王文明_2026"
-            && !welcome.SingleComposer.GetButton("agree").Enabled,
+        check(welcome.NamePanel!.GetStaticText("name-title").GetText() == guidancePacket.Title
+            && welcome.NamePanel!.GetTextInput("game-name").GetText() == "王文明_2026"
+            && !welcome.NamePanel!.GetButton("agree").Enabled,
             "Guidance resizing must follow civilization sizing while preserving the draft, reading position and pending submission.");
         frameWidth = 640; frameHeight = 480; RuntimeEnv.GUIScale = 1.5f;
         welcome.OnRenderGUI(0);
         guidancePacket.Error = "玩家游戏名需 1–32 个字符，可用文字、数字、空格、下划线、连字符、撇号或间隔号，首尾不能有空格。";
         welcome.Update(guidancePacket);
-        scenario = "640-name-error"; Capture(welcome);
-        var titleBounds = welcome.SingleComposer.GetStaticText("name-title").Bounds;
-        var nameError = welcome.SingleComposer.GetStaticText("name-error");
-        check(titleBounds.renderY + titleBounds.OuterHeight <= welcome.SingleComposer.GetStaticText("game-name-label").Bounds.renderY
+        scenario = "640-name-error"; welcome.OnRenderGUI(5); Capture(welcome);
+        var namePanel = welcome.NamePanel!;
+        var titleBounds = namePanel.GetStaticText("name-title").Bounds;
+        var nameError = namePanel.GetStaticText("name-error");
+        check(titleBounds.renderY + titleBounds.OuterHeight <= namePanel.GetStaticText("game-name-label").Bounds.renderY
             && nameError.GetText().Contains('\n') && nameError.GetText().Replace("\n", "") == guidancePacket.Error
-            && nameError.Bounds.renderY + nameError.Bounds.OuterHeight <= welcome.SingleComposer.GetButton("agree").Bounds.renderY
-            && welcome.SingleComposer.Bounds.OuterHeight <= frameHeight, "Wrapped title and error must fit on a small screen.");
-        check(welcome.SingleComposer.GetTextInput("game-name").GetText() == "王文明_2026"
-            && welcome.SingleComposer.GetButton("agree").Enabled, "A rejected guidance decision must preserve fields and allow retry.");
+            && nameError.Bounds.renderY + nameError.Bounds.OuterHeight <= namePanel.Bounds.renderY + namePanel.Bounds.OuterHeight
+            && namePanel.GetButton("agree").Bounds.renderY + namePanel.GetButton("agree").Bounds.OuterHeight <= namePanel.Bounds.renderY + namePanel.Bounds.OuterHeight
+            && namePanel.Bounds.renderX > 0 && namePanel.Bounds.renderX + namePanel.Bounds.OuterWidth <= frameWidth
+            && namePanel.Bounds.renderY + namePanel.Bounds.OuterHeight <= welcome.SingleComposer.Bounds.renderY,
+            $"Name panel overlaps the small screen dialogue at {namePanel.Bounds.renderY + namePanel.Bounds.OuterHeight}, expected at most {welcome.SingleComposer.Bounds.renderY}.");
+        check(namePanel.GetTextInput("game-name").GetText() == "王文明_2026"
+            && namePanel.GetButton("agree").Enabled, "A rejected guidance decision must preserve fields and allow retry.");
+        welcome.SetAuthNotice("auth-browser");
+        scenario = "640-name-auth"; Capture(welcome);
+        var compactName = welcome.NamePanel!.Bounds;
+        check(compactName.renderY + compactName.OuterHeight <= welcome.SingleComposer.Bounds.renderY,
+            "Authentication and validation notices must fit at the same time.");
         welcome.Release();
+        var originalTranslations = translations;
+        foreach (string language in new[] { "zh-cn", "en" })
+        {
+            translations = JsonConvert.DeserializeObject<Dictionary<string, string>>(File.ReadAllText($"assets/vsscsmod/lang/{language}.json"))!;
+            using var tour = new GuidanceWindow(api, new() { Required = true, Nonce = "tour" }, guidanceDecisions.Add);
+            tour.TryOpen();
+            for (int i = 1; i < 12; i++)
+            {
+                tour.OnRenderGUI(5);
+                var panel = tour.SingleComposer;
+                var next = panel.GetButton("next").Bounds;
+                for (int j = 0; panel.GetElement("line-" + j) is GuidanceLine row; j++)
+                {
+                    CheckDialogueInk(row);
+                    check(row.Bounds.renderY + row.Bounds.InnerHeight < next.renderY, "Dialogue text must clear the buttons.");
+                }
+                check(panel.Bounds.renderY > 0 && panel.GetStaticText("page").GetText() == $"{i} / 12"
+                    && panel.GetElement("progress") is GuidanceProgress progress && progress.Step == i
+                    && progress.Bounds.renderY + progress.Bounds.OuterHeight < panel.GetElement("line-0").Bounds.renderY
+                    && panel.GetElement("line-0") is GuidanceLine { Revealed: > 0 } line && !line.Text.Contains("intro-")
+                    && panel.GetButton("skip").Bounds.renderX >= 0 && next.renderX + next.OuterWidth <= frameWidth,
+                    $"Page {i} must fit the small screen in {language}.");
+                if (i == 9)
+                {
+                    var link = panel.GetStaticText("address");
+                    check(link.Bounds.renderY + link.Bounds.OuterHeight <= next.renderY, "The wiki address must fit above the buttons.");
+                    scenario = $"guidance-wiki-{language}"; Capture(tour);
+                }
+                ClickElement(tour, panel.GetButton("next"));
+            }
+            check(tour.NamePanel!.GetTextInput("game-name") != null && guidanceDecisions.Count == 1,
+                "The full introduction must end at the name form without submitting it.");
+            tour.Release();
+        }
+        translations = originalTranslations;
         frameWidth = 1280; frameHeight = 800; RuntimeEnv.GUIScale = 1;
 
         // Reproduce an early guidance packet overlapping native character creation
@@ -432,8 +725,38 @@ internal static class NativeGuiChecks
         SetClient("channel", Proxy.Make<IClientNetworkChannel>((m, a) =>
         { if (m.Name == "SendPacket" && a?[0] is GuidanceDecision decision) guidanceDecisions.Add(decision); return null; }));
         playerReady = false;
+        guidancePacket.Error = "";
+        var voice = new TestVoice(playerEntity);
+        playerEntity.talkUtil = voice;
+        Invoke(guidanceClient, "OnGuidanceError", api, "serverauth", "请先完成服务器认证。");
         Invoke(guidanceClient, "OnGuidance", guidancePacket);
         check(ClientGuidance()?.IsOpened() == true, "Name entry must open before native player readiness and character creation.");
+        var interrupted = ClientGuidance()!;
+        interrupted.OnRenderGUI(5);
+        interrupted.OnRenderGUI(0);
+        check(voice.Calls is [EnumTalkType.Meet] && interrupted.SingleComposer.GetStaticText("auth-notice").GetText().Contains("认证"),
+            "Queue early ServerAuth errors and play the native greeting once.");
+        interrupted.OnKeyDown(new() { KeyCode = (int)GlKeys.Right });
+        interrupted.OnRenderGUI(.4f);
+        int readCount = ((GuidanceLine)interrupted.SingleComposer.GetElement("line-0")).Revealed;
+        Invoke(guidanceClient, "LeaveGuidance");
+        introWorld = "elsewhere";
+        check(new GuidanceBookmarks(api).Current == null, "Progress must be isolated by savegame.");
+        introWorld = "intro-test";
+        guidancePacket.Nonce = "reconnect";
+        Invoke(guidanceClient, "OnGuidance", guidancePacket);
+        var restoredIntro = ClientGuidance()!;
+        restoredIntro.OnRenderGUI(0);
+        check(restoredIntro.SingleComposer.GetStaticText("page").GetText() == "2 / 12" && readCount > 0
+            && ((GuidanceLine)restoredIntro.SingleComposer.GetElement("line-0")).Revealed == readCount
+            && restoredIntro.Nonce == "reconnect" && !progressJson.Contains("native-guidance"),
+            "Resume the interrupted line with a fresh server challenge.");
+        Invoke(guidanceClient, "OnGuidanceChat", 0, "OAuth2 sign-in is unavailable.", EnumChatType.Notification, "");
+        Invoke(guidanceClient, "TryShowGuidance");
+        check(restoredIntro.SingleComposer.GetStaticText("auth-notice").GetText().Contains("认证异常"), "Show system authentication failures.");
+        Invoke(guidanceClient, "OnGuidanceChat", 0, "登录成功，已通过认证。", EnumChatType.Notification, "");
+        Invoke(guidanceClient, "TryShowGuidance");
+        check(restoredIntro.SingleComposer.GetElement("auth-notice") == null, "Clear stale sign-in notices on success.");
         playerReady = true; gamePaused = true;
         Invoke(guidanceClient, "TryShowGuidance");
         check(ClientGuidance()?.IsOpened() == false, "Name entry must suspend while the local server is paused.");
@@ -447,8 +770,11 @@ internal static class NativeGuiChecks
         Invoke(guidanceClient, "TryShowGuidance");
         var clientWelcome = ClientGuidance()!;
         check(clientWelcome.IsOpened(), "Deferred guidance must open automatically once native startup completes, without Escape.");
-        clientWelcome.SingleComposer.GetTextInput("game-name").SetValue("测试玩家");
-        Invoke(clientWelcome, "Choose", true);
+        ClickElement(clientWelcome, clientWelcome.SingleComposer.GetButton("skip"));
+        clientWelcome.NamePanel!.GetTextInput("game-name").SetValue("测试玩家");
+        ClickElement(clientWelcome, clientWelcome.NamePanel!.GetButton("agree"));
+        check(guidanceDecisions.Last().Nonce == "reconnect" && !clientWelcome.SayingGoodbye,
+            "The top-right confirmation must wait for the server before saying goodbye.");
         int sentDecisions = guidanceDecisions.Count;
         gamePaused = true;
         Invoke(guidanceClient, "OnGuidancePauseResume", true);
@@ -458,24 +784,35 @@ internal static class NativeGuiChecks
         check(!clientWelcome.IsOpened(), "A pending welcome must stay suspended while the local server is paused.");
         gamePaused = false;
         Invoke(guidanceClient, "TryShowGuidance");
-        check(clientWelcome.IsOpened() && !clientWelcome.SingleComposer.GetButton("agree").Enabled
-            && clientWelcome.SingleComposer.GetTextInput("game-name").GetText() == "测试玩家"
+        check(clientWelcome.IsOpened() && !clientWelcome.NamePanel!.GetButton("agree").Enabled
+            && clientWelcome.NamePanel!.GetTextInput("game-name").GetText() == "测试玩家"
             && guidanceDecisions.Count == sentDecisions,
             "Resuming must preserve the submitted decision without resending or allowing movement before confirmation.");
         gamePaused = true;
         Invoke(guidanceClient, "OnGuidance", new GuidancePacket { Required = false });
         gamePaused = false;
         Invoke(guidanceClient, "TryShowGuidance");
-        check(ClientGuidance() == null && !clientWelcome.IsOpened(),
-            "Acceptance received during a pause must release guidance permanently instead of reopening a stale welcome.");
+        check(ClientGuidance() == clientWelcome && clientWelcome.IsOpened() && clientWelcome.SayingGoodbye
+            && clientWelcome.NamePanel == null, "Acceptance during pause must resume with goodbye, never a repeated prompt.");
+        clientWelcome.OnRenderGUI(1);
+        scenario = "guidance-farewell"; Capture(clientWelcome);
+        check(((GuidanceLine)clientWelcome.SingleComposer.GetElement("line-0")).Text.Contains("测试玩家"),
+            "Jack should use the confirmed game name.");
+        clientWelcome.OnRenderGUI(2.5f);
+        Invoke(guidanceClient, "TryShowGuidance");
+        check(ClientGuidance() == null && !clientWelcome.IsOpened() && voice.Calls.Last() == EnumTalkType.Goodbye
+            && new GuidanceBookmarks(api).Current == null, "Goodbye should finish automatically and clear the saved position.");
+        playerEntity.talkUtil = null;
         Invoke(guidanceClient, "LeaveGuidance");
         frameWidth = 800; frameHeight = 600; RuntimeEnv.GUIScale = 1.25f;
         guidancePacket.Title = "欢迎转生 新生 部落";
         scenario = "guidance-reincarnation";
         using (var rebirth = new GuidanceWindow(api, guidancePacket, guidanceDecisions.Add))
         {
+            rebirth.TryOpen();
+            ClickElement(rebirth, rebirth.SingleComposer.GetButton("skip"));
             Capture(rebirth);
-            check(rebirth.SingleComposer.GetStaticText("name-title").GetText() == guidancePacket.Title
+            check(rebirth.NamePanel!.GetStaticText("name-title").GetText() == guidancePacket.Title
                 && rebirth.SingleComposer.Bounds.OuterWidth <= frameWidth && rebirth.SingleComposer.Bounds.OuterHeight <= frameHeight,
                 "Reincarnation guidance must fit a small screen at fractional scale.");
             typeof(GuidanceWindow).GetMethod("Choose", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(rebirth, [false]);
@@ -769,7 +1106,11 @@ internal static class NativeGuiChecks
             using var ctx = new Context(surface);
             captureContext = ctx;
             if (!preserveMouse) mouseX = mouseY = 0;
-            try { foreach (var composer in window.Composers.Values) composer.Render(0); }
+            try
+            {
+                if (window is GuidanceWindow) window.OnRenderGUI(0);
+                else foreach (var composer in window.Composers.Values) composer.Render(0);
+            }
             finally { captureContext = null; }
             check(escapedItemRenders == 0, "Every economy item model must render inside its own slot scissor, including long weapons.");
             surface.WriteToPng(Path.Combine(output, scenario + "-composed.png"));
@@ -804,7 +1145,9 @@ internal static class NativeGuiChecks
                     "The notification background must render with the native tutorial alpha, leaving the game visible behind it.");
             }
             else if (window is GuidanceWindow)
-                check(translucentPixels > 100, "Native windows must follow the game's translucent background instead of painting an opaque custom layer.");
+                check(opaque && pixels[3] == 255 && pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 0
+                    && Math.Abs(bounds.OuterWidth - frameWidth) < 1 && Math.Abs(bounds.renderY + bounds.OuterHeight - frameHeight) < 1,
+                    "Dialogue must span the bottom edge over a black backdrop.");
             else check(opaque, "Dialog must stay opaque even with translucent game GUI colors.");
             if (window.SingleComposer.GetElement("economy-content") is GuiElementContainer economyBody)
             {
@@ -1008,8 +1351,10 @@ internal static class NativeGuiChecks
             frameWidth = 1280; frameHeight = 800; RuntimeEnv.GUIScale = 1.125f;
             using (var fractionalGuidance = new GuidanceWindow(api, new GuidancePacket { Required = true, Nonce = "fractional" }, guidanceDecisions.Add))
             {
-                fractionalGuidance.TryOpen(); scenario = "1125-native-name"; Capture(fractionalGuidance);
-                check(fractionalGuidance.SingleComposer.GetStaticText("name-title").GetText() == "设置玩家游戏名",
+                fractionalGuidance.TryOpen(); scenario = "1125-native-name";
+                ClickElement(fractionalGuidance, fractionalGuidance.SingleComposer.GetButton("skip"));
+                Capture(fractionalGuidance);
+                check(fractionalGuidance.NamePanel!.GetStaticText("name-title").GetText() == "设置玩家游戏名",
                     "An empty server title needs a name entry heading.");
                 fractionalGuidance.Release();
             }

@@ -2,17 +2,19 @@
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md)
 
-Seraph Civilization Simulation (`vsscsmod`), version **1.0.11**.
+Seraph Civilization Simulation (`vsscsmod`), version **1.0.12**.
 
 Supports Vintage Story 1.22.3–1.22.7. Install on both the client and server.
 
-Exit the game completely and restart after updating mods containing DLLs. Once 1.0.11 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
+Exit the game completely and restart after updating mods containing DLLs. Once 1.0.12 has loaded in the current process, the built-in downloader flags mods containing DLLs and the game prompts for a restart before entering another world. Restart manually on the first upgrade or after using an external updater.
 
 If joining fails with a missing `vsscsmod.channel` or `VsscpLampItem`, check the game's `Mods` directory and the data directory's `Mods` and `ModsByServer` folders. Enable only the version matching the server. `vsscsmod.dll` registers `VsscpLampItem` as the compatibility name for `FuelLampItem`.
 
 ## Features
 
-- Civilization Core menu: announcements, tutorials, tribes, trading, and administrator settings. Players choose a character name when first joining a world.
+- Server admin Jack (HansJack) introduces the modpack and tutorial. Click the dialogue, press Space or press Right to reveal the line and again to continue. Press Left to go back, or skip to the name prompt at the top right. Jack says goodbye after the server confirms your name, then normal character creation resumes. You can copy the community and wiki links and server QQ group number.
+- The client saves unfinished reading positions per world and player in `ModConfig/SeraphCivilizationDialogue.json`. Reconnecting resumes the dialogue. Finishing the farewell clears the entry. Names and authentication messages stay out of this file. With LauncherGoAuth installed, watch for sign-in reminders and use Ctrl+Tab to check chat history afterward.
+- The Civilization Core menu includes announcements, tutorials, tribes, trading and administrator settings.
 - Spawn settlements: assign player spawn locations with capacity limits, terrain and climate checks, and optional manually placed settlements.
 - Lives and reincarnation: limited lives, respawn protection, return to a tribe, and reincarnation rules.
 - Tribe management: creation, invitations, member permissions, and leadership transfers. After a leader has been offline for more than 7 real days, leadership passes to the living member with the most online time over the last 7 days. If no active member is available, the leader remains unchanged.

@@ -316,6 +316,8 @@ public sealed partial class VscnClientModSystem : ModSystem
         {
             capi.Event.TestBlockAccess -= OnSleepingBlockAccess;
             capi.Event.PauseResume -= OnGuidancePauseResume;
+            capi.Event.InGameError -= OnGuidanceError;
+            capi.Event.ChatMessage -= OnGuidanceChat;
         }
         OnLeaveWorld();
     }

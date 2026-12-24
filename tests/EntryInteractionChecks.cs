@@ -66,7 +66,12 @@ internal static class EntryInteractionChecks
                 "Native character startup must be deferred while name status is unknown.");
             Set("guidanceAccepted", true); paused = true; Call("ResumeCharacterJoin");
             check(events.Count == 0, "Character startup must wait until the pause menu closes.");
-            paused = false; Call("ResumeCharacterJoin"); Call("ResumeCharacterJoin");
+            paused = false;
+            Set("guidance", System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(GuidanceWindow)));
+            Call("ResumeCharacterJoin");
+            check(events.Count == 0, "Server acceptance must not start character creation while Jack is saying goodbye.");
+            Set("guidance", null);
+            Call("ResumeCharacterJoin"); Call("ResumeCharacterJoin");
             check(events.SequenceEqual(new[] { "skipcharacterselection" }),
                 "Confirmed names must resume the native join callback exactly once.");
             Call("LeaveGuidance");
